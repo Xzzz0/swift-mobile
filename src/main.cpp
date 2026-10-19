@@ -50,6 +50,8 @@
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QSocketNotifier>
+#include <QStyleHints>
+#include <QWheelEvent>
 #include <QtQml/qqmlextensionplugin.h>
 
 #ifdef Q_OS_UNIX
@@ -218,6 +220,59 @@ void setupAudioEnvironment()
 }
 #endif
 
+/// a high resolution wheel (logitech's, among others) reports each notch as
+/// several small events, eight of 15 on a g502. flickable starts its scroll
+/// afresh with each, from wherever the last one has got to, so a notch moved
+/// a third of the distance a plain wheel's does. the small ones are held back
+/// here and passed on as whole notches; a touchpad's, which come in phases,
+/// go straight through
+class WheelNotches : public QObject {
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        if (event->type() != QEvent::Wheel || m_forwarding || !object->isWindowType()) {
+            return false;
+        }
+        const auto *wheel = static_cast<const QWheelEvent *>(event);
+        if (wheel->phase() != Qt::NoScrollPhase || wheel->source() != Qt::MouseEventNotSynthesized) {
+            return false;
+        }
+        const QPoint delta = wheel->angleDelta();
+        // what is left of a notch is dropped once the wheel turns back, or
+        // rests long enough that it was never going to be finished
+        if (wheel->timestamp() - m_last > kRestMs) {
+            m_pending = {};
+        }
+        m_last = wheel->timestamp();
+        m_pending.rx() = sameWay(m_pending.x(), delta.x()) ? m_pending.x() + delta.x() : delta.x();
+        m_pending.ry() = sameWay(m_pending.y(), delta.y()) ? m_pending.y() + delta.y() : delta.y();
+        const QPoint notches(m_pending.x() / kNotch * kNotch, m_pending.y() / kNotch * kNotch);
+        if (notches.isNull()) {
+            return true;
+        }
+        m_pending -= notches;
+        QWheelEvent whole(wheel->position(), wheel->globalPosition(), QPoint(), notches, wheel->buttons(),
+                          wheel->modifiers(), wheel->phase(), wheel->inverted(), wheel->source(),
+                          wheel->pointingDevice());
+        whole.setTimestamp(wheel->timestamp());
+        m_forwarding = true;
+        QCoreApplication::sendEvent(object, &whole);
+        m_forwarding = false;
+        return true;
+    }
+
+private:
+    static bool sameWay(int a, int b) { return (a >= 0) == (b >= 0) || a == 0 || b == 0; }
+
+    static constexpr int kNotch = 120;
+    static constexpr quint64 kRestMs = 300;
+    QPoint m_pending;
+    quint64 m_last = 0;
+    bool m_forwarding = false;
+};
 
 } // namespace
 
@@ -246,6 +301,10 @@ int main(int argc, char *argv[])
 #ifdef Q_OS_WIN
     application.setQuitOnLastWindowClosed(false);
 #endif
+    // a wheel notch moves a flickable wheelScrollLines * 24 px, a short step
+    // against the long lists here. read once per flickable as it is made,
+    // so this goes before any qml loads
+    QGuiApplication::styleHints()->setWheelScrollLines(QGuiApplication::styleHints()->wheelScrollLines() * 2);
 #ifdef Q_OS_UNIX
     quitGracefullyOnSignals(application);
 #endif
@@ -262,6 +321,8 @@ int main(int argc, char *argv[])
     WindowTuner windowTuner;
     application.installEventFilter(&windowTuner);
 #endif
+    WheelNotches wheelNotches;
+    application.installEventFilter(&wheelNotches);
 
     // the plain style: every control swiftify shows is drawn by its own components.
     QQuickStyle::setStyle(QStringLiteral("Basic"));
