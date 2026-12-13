@@ -773,7 +773,7 @@ ApplicationWindow {
     // where it stands, over the window drawn again under it
     SequentialAnimation {
         id: closeMotion
-        onFinished: App.trimMemory()
+        onFinished: if (!immersive.kept) App.trimMemory()
         PropertyAction { target: window; property: "immersiveReveal"; value: Math.min(window.immersiveReveal, 0.99) }
         NumberAnimation {
             target: window
@@ -811,12 +811,21 @@ ApplicationWindow {
     // the immersive player opens through a shape that grows from the middle
     // of the window and closes through the same shape shrinking away. it is
     // only built while it shows, and only drawn through the shape while it
-    // opens or closes.
+    // opens or closes. a phone takes up to most of a second to build it, so
+    // there it is built ahead, once something plays, and kept.
+    Timer {
+        // the page the app starts on comes first
+        interval: 1500
+        running: App.mobile && Player.hasSong && window.onScreen && !immersive.kept
+        onTriggered: immersive.kept = true
+    }
+
     Loader {
         id: immersive
+        property bool kept: false
         anchors.fill: parent
         visible: window.onScreen && window.immersiveReveal > 0
-        active: window.immersiveReveal > 0
+        active: kept || window.immersiveReveal > 0
         // built a little at a time between frames, rather than all at once
         // in the frame the click lands: that held up the window for most of
         // a tenth of a second
@@ -851,6 +860,7 @@ ApplicationWindow {
         sourceComponent: ImmersivePlayer {
             windowControlsTopInset: App.mobile ? UiState.safeTop : window.inAppWindowControls ? appWindowControls.y + appWindowControls.height : 0
             focus: true
+            open: UiState.immersiveOpen
             moving: window.immersiveReveal < 1
             onCloseRequested: UiState.immersiveOpen = false
         }

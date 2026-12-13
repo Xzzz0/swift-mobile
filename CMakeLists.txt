@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(Swift
-    VERSION 1.0.1
+    VERSION 1.0.2
     DESCRIPTION "A native Spotify client"
     LANGUAGES C CXX)
 

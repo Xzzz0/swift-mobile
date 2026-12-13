@@ -196,6 +196,49 @@ private slots:
         QVERIFY(named(item, QStringLiteral("immersivePanel"))->isVisible());
     }
 
+    /// built ahead and kept, so it opens at a tap; until then it takes no
+    /// keys, tells nothing and does not follow a jam
+    void thePlayerWaitsBuilt()
+    {
+        Rig rig;
+        // the tray's menu is native, and the platform tests run on has none
+        rig.settings.setTrayIcon(false);
+        // the layout settles on its size as the loader gives it one
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("Binding loop detected for property \"artworkSize\"")));
+        rig.playSomething();
+        rig.settings.setImmersivePlayerPanel(QStringLiteral("jam"));
+        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swift/qml/Main.qml")));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window);
+        const auto find = [&](const char *name) { return named(window->contentItem(), QLatin1StringView(name)); };
+        QTRY_VERIFY(find("immersivePanel"));
+        auto *panel = find("immersivePanel");
+        auto *player = panel->parentItem()->parentItem();
+        QCOMPARE(window->property("immersiveReveal").toReal(), 0.0);
+        QVERIFY(!player->isVisible());
+        QVERIFY(!player->hasActiveFocus());
+        QVERIFY(!panel->property("active").toBool());
+        QTest::qWait(1200);
+        QVERIFY(!find("playerTip")->property("open").toBool());
+
+        rig.settings.setImmersivePlayerPanel(QStringLiteral("sleep"));
+        for (int round = 0; round < 2; ++round) {
+            rig.app.handleCommand(QStringLiteral("immersive"));
+            // at once: there is nothing to wait for
+            QVERIFY(window->property("immersiveReveal").toReal() > 0);
+            QVERIFY(player->isVisible());
+            QCOMPARE(player->property("shownPanel").toString(), QStringLiteral("sleep"));
+            QTRY_COMPARE(window->property("immersiveReveal").toReal(), 1.0);
+            QVERIFY(player->hasActiveFocus());
+            rig.app.handleCommand(QStringLiteral("close-immersive"));
+            QTRY_COMPARE(window->property("immersiveReveal").toReal(), 0.0);
+            QCOMPARE(find("immersivePanel"), panel);
+            QVERIFY(!player->hasActiveFocus());
+        }
+    }
+
     /// the visualizer draws behind the controls: the cover and everything
     /// under it stay where they are with it on
     void theVisualizerMovesNothing()

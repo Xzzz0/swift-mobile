@@ -14,6 +14,8 @@ FocusScope {
 
     property MaterialScheme scheme: PlayerStyle.darkScheme
     property real windowControlsTopInset: 0
+    /// a phone builds it before it is opened, and keeps it once closed
+    property bool open: true
     /// it is opening or closing: the backdrop holds still, which leaves a
     /// phone's gpu the shape alone to draw
     property bool moving: false
@@ -179,13 +181,24 @@ FocusScope {
         }
     }
 
-    Component.onCompleted: {
+    /// everything where it belongs as it opens, with nothing left sliding
+    function arrive() {
+        swap.stop()
+        enterPanel.stop()
+        leavePanel.stop()
         panel = resolvedPanel(Settings.immersivePlayerPanel)
         firstPanel = panel
         introducing = Tour.unread("player")
         shownPanel = panel
-        forceActiveFocus()
+        panelOpacity = 1
+        panelShift = 0
+        if (open) {
+            forceActiveFocus()
+        }
     }
+
+    Component.onCompleted: arrive()
+    onOpenChanged: if (open) arrive()
 
     Keys.onPressed: (event) => {
         switch (event.key) {
@@ -362,7 +375,8 @@ FocusScope {
             height: root.panelHeight
             anchors.verticalCenter: App.mobile ? undefined : parent.verticalCenter
             opacity: root.panelOpacity
-            active: Player.hasSong && root.shownPanel.length > 0
+            // the jam asks the server how it is going for as long as it is there
+            active: Player.hasSong && root.shownPanel.length > 0 && (root.open || root.shownPanel !== "jam")
             sourceComponent: {
                 switch (root.shownPanel) {
                 case "lyrics": return lyrics
@@ -475,7 +489,7 @@ FocusScope {
         z: 3
         width: Math.min(560, root.width - 24)
         scheme: root.scheme
-        place: !Player.hasSong ? ""
+        place: !root.open || !Player.hasSong ? ""
              : root.introducing && root.panel === root.firstPanel ? "player"
              : root.panel.length > 0 ? "player." + root.panel : ""
     }
