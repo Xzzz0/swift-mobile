@@ -153,7 +153,7 @@ private slots:
         QTest::addColumn<QString>("address");
         QTest::newRow("plain") << "http://192.168.1.10:8096" << "http://192.168.1.10:8096";
         QTest::newRow("no scheme") << "nas:8096" << "http://nas:8096";
-        QTest::newRow("no scheme, no port") << "jellyfin.example.org" << "http://jellyfin.example.org";
+        QTest::newRow("no scheme, no port") << "jellyfin.example.org" << "https://jellyfin.example.org";
         QTest::newRow("from the browser") << "http://192.168.1.10:8096/web/#/home" << "http://192.168.1.10:8096";
         QTest::newRow("from the browser, index") << "http://nas:8096/web/index.html#!/music.html?topParentId=7" << "http://nas:8096";
         QTest::newRow("base path") << "https://host/jellyfin/web/index.html#/home" << "https://host/jellyfin";
@@ -164,6 +164,12 @@ private slots:
         QTest::newRow("ipv6") << "[fd00::1]:8096" << "http://[fd00::1]:8096";
         QTest::newRow("empty") << "" << "";
         QTest::newRow("not http") << "ftp://nas/music" << "";
+        QTest::newRow("at home, by address") << "192.168.1.10:8096" << "http://192.168.1.10:8096";
+        QTest::newRow("at home, by name") << "jelly.fritz.box:8096" << "http://jelly.fritz.box:8096";
+        QTest::newRow("tailscale") << "100.101.2.3:8096" << "http://100.101.2.3:8096";
+        QTest::newRow("on the internet") << "music.example.com" << "https://music.example.com";
+        QTest::newRow("on the internet, by address") << "93.184.216.34:8096" << "https://93.184.216.34:8096";
+        QTest::newRow("on the internet, http asked for") << "http://music.example.com" << "http://music.example.com";
         QTest::newRow("no host") << "http:///web/" << "";
     }
 

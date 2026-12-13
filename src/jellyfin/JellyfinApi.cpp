@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QHostAddress>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QPointer>
@@ -57,6 +58,20 @@ JellyfinApi::JellyfinApi(QNetworkAccessManager *network)
 {
 }
 
+/// a host that is only there in a network of one's own (or a vpn's)
+static bool isHomeHost(const QString &host)
+{
+    const QHostAddress ip(host);
+    if (!ip.isNull()) {
+        // 100.64/10 is what tailscale hands out
+        return ip.isLoopback() || ip.isPrivateUse() || ip.isInSubnet(QHostAddress(QStringLiteral("100.64.0.0")), 10);
+    }
+    static const QStringList endings {".local", ".lan", ".home", ".internal", ".home.arpa", ".fritz.box", ".localhost"};
+    return !host.contains(u'.') || std::any_of(endings.begin(), endings.end(), [&](const QString &ending) {
+        return host.endsWith(ending, Qt::CaseInsensitive);
+    });
+}
+
 QUrl JellyfinApi::serverAddress(const QString &typed)
 {
     QString address = typed.trimmed();
@@ -65,9 +80,11 @@ QUrl JellyfinApi::serverAddress(const QString &typed)
     }
     static const QRegularExpression scheme(QStringLiteral("^[A-Za-z][A-Za-z0-9+.-]*://"));
     if (!scheme.match(address).hasMatch()) {
-        // jellyfin's own port speaks plain http; a server that only takes
-        // https says so with a redirect, which findServer follows
-        address.prepend(QStringLiteral("http://"));
+        // jellyfin's own port speaks plain http, which is fine at home. a
+        // password for a server out on the internet goes there only over
+        // https, unless http:// was typed
+        address.prepend(isHomeHost(QUrl(QStringLiteral("http://") + address).host()) ? QStringLiteral("http://")
+                                                                                     : QStringLiteral("https://"));
     }
     QUrl url(address, QUrl::TolerantMode);
     if (!url.isValid() || url.host().isEmpty()
