@@ -7,7 +7,7 @@
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
 
-namespace swiftify {
+namespace swift {
 
 struct Artist {
     Q_GADGET
@@ -75,6 +75,8 @@ struct Song {
     /// a music file of the person's own (LocalLibrary), not a spotify track:
     /// nothing spotify knows can be done with it
     Q_PROPERTY(bool isLocalFile READ isLocalFile FINAL)
+    /// a song on the person's jellyfin server (JellyfinClient)
+    Q_PROPERTY(bool isJellyfin READ isJellyfin FINAL)
 
 public:
     Song();
@@ -96,6 +98,11 @@ public:
     /// its uri is the file's own url, file:///...
     bool isLocalFile() const { return uri.startsWith(QLatin1StringView("file:")); }
     QString localPath() const { return isLocalFile() ? QUrl(uri).toLocalFile() : QString(); }
+    /// its uri is jellyfin:track: and the item's id
+    bool isJellyfin() const { return uri.startsWith(QLatin1StringView("jellyfin:")); }
+    /// the core plays it as a file, not as a spotify stream: no preload,
+    /// crossfade or connect device
+    bool playsAsFile() const { return isLocalFile() || isJellyfin(); }
     /// the same occurrence, not merely the same track
     bool isSameInstance(const Song &other) const { return instanceId == other.instanceId; }
     bool operator==(const Song &other) const { return instanceId == other.instanceId; }
@@ -170,9 +177,9 @@ struct SearchResults {
     bool isEmpty() const { return songs.isEmpty() && albums.isEmpty() && artists.isEmpty() && playlists.isEmpty(); }
 };
 
-} // namespace swiftify
+} // namespace swift
 
-Q_DECLARE_METATYPE(swiftify::Song)
-Q_DECLARE_METATYPE(swiftify::Playlist)
-Q_DECLARE_METATYPE(swiftify::Album)
-Q_DECLARE_METATYPE(swiftify::Artist)
+Q_DECLARE_METATYPE(swift::Song)
+Q_DECLARE_METATYPE(swift::Playlist)
+Q_DECLARE_METATYPE(swift::Album)
+Q_DECLARE_METATYPE(swift::Artist)

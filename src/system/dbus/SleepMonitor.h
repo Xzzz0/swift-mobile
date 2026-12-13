@@ -3,7 +3,7 @@
 #include <QDBusUnixFileDescriptor>
 #include <QObject>
 
-namespace swiftify {
+namespace swift {
 
 class PlaybackController;
 
@@ -27,4 +27,4 @@ private:
     QDBusUnixFileDescriptor m_inhibitor;
 };
 
-} // namespace swiftify
+} // namespace swift

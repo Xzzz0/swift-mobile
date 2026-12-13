@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // while the saved login is checked (SpotifyStartupLoadingView)
 Item {
@@ -43,7 +43,7 @@ Item {
 
             Image {
                 anchors.fill: parent
-                source: "qrc:/qt/qml/Swiftify/resources/swiftify-icon.png"
+                source: "qrc:/qt/qml/Swift/resources/swift-icon.png"
                 sourceSize: Qt.size(128, 128)
                 smooth: true
             }
@@ -51,7 +51,7 @@ Item {
 
         TitleText {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "Swiftify"
+            text: "Swift"
             font.pixelSize: Appearance.fontSize.headline
             font.weight: Font.Bold
         }
@@ -64,7 +64,7 @@ Item {
 
         StyledText {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: qsTr("Checking your saved Spotify login…")
+            text: Jellyfin.active ? qsTr("Checking your saved login…") : qsTr("Checking your saved Spotify login…")
             color: Appearance.colors.onSurfaceVariant
         }
     }

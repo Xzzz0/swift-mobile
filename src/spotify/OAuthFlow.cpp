@@ -16,15 +16,21 @@
 #include <memory>
 #include <utility>
 
-namespace swiftify {
+namespace swift {
 
 namespace {
 
 const QByteArray kCallbackPage =
-    "<!doctype html><meta charset=utf-8><title>Swiftify</title>"
+    "<!doctype html><meta charset=utf-8><title>Swift</title>"
     "<style>body{font:16px system-ui,sans-serif;background:#141313;color:#e6e1e1;"
     "display:grid;place-items:center;height:100vh;margin:0}</style>"
-    "<p>You're signed in. You can close this tab and return to Swiftify.</p>";
+#ifdef Q_OS_ANDROID
+    // the manifest gives the app this scheme, which brings it back to the front
+    "<p><a style=color:inherit href='swift-app://login'>You're signed in. Tap here to return to Swift.</a></p>"
+    "<script>location.href='swift-app://login'</script>";
+#else
+    "<p>You're signed in. You can close this tab and return to Swift.</p>";
+#endif
 
 QByteArray httpResponse(int status, const QByteArray &reason, const QByteArray &body)
 {
@@ -93,7 +99,7 @@ QUrl OAuthFlow::beginAuthorization(const QString &rawClientId, const QStringList
     stopListening();
     if (!m_server.listen(QHostAddress::LocalHost, kRedirectPort)) {
         throw SpotifyError(SpotifyError::Kind::OAuth,
-                           QStringLiteral("Swiftify needs port %1 for the Spotify login, but %2. Close whatever is using it and try again.")
+                           QStringLiteral("Swift needs port %1 for the Spotify login, but %2. Close whatever is using it and try again.")
                                .arg(kRedirectPort)
                                .arg(m_server.errorString().toLower()));
     }
@@ -112,6 +118,8 @@ QUrl OAuthFlow::beginAuthorization(const QString &rawClientId, const QStringList
     query.addQueryItem(QStringLiteral("code_challenge_method"), QStringLiteral("S256"));
     query.addQueryItem(QStringLiteral("code_challenge"), challenge);
     query.addQueryItem(QStringLiteral("state"), state);
+    // a browser still logged in would hand back the same account, unasked
+    query.addQueryItem(QStringLiteral("show_dialog"), QStringLiteral("true"));
     url.setQuery(query);
 
     m_codeVerifier = verifier;
@@ -249,4 +257,4 @@ QCoro::Task<OAuthToken> OAuthFlow::requestToken(QUrlQuery form)
     co_return token;
 }
 
-} // namespace swiftify
+} // namespace swift

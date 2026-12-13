@@ -5,7 +5,7 @@
 
 #include <algorithm>
 
-namespace swiftify {
+namespace swift {
 
 /// how a visualizer lays out and moves its bars (SpectrumLayerStyle)
 struct SpectrumStyle {
@@ -109,4 +109,4 @@ struct SpectrumStyle {
 
 };
 
-} // namespace swiftify
+} // namespace swift

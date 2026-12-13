@@ -23,6 +23,27 @@ use rodio::{
     },
 };
 
+/// the device went away under a stream. android closes a stream for good
+/// whenever the sound moves (headphones pulled or plugged, bluetooth), and the
+/// stream's own error is the only word of it
+static LOST: AtomicBool = AtomicBool::new(false);
+
+fn lost() {
+    // elsewhere an error may be a passing one, and the stream plays on
+    if cfg!(target_os = "android") {
+        LOST.store(true, Ordering::Release);
+    }
+}
+
+pub(crate) fn was_lost() -> bool {
+    LOST.load(Ordering::Acquire)
+}
+
+/// the streams are about to be opened afresh
+pub(crate) fn clear_lost() {
+    LOST.store(false, Ordering::Release);
+}
+
 /// a stream on the default device, stopped until it is played, that plays the
 /// interleaved stereo `fill` writes. a device not of two channels or not of
 /// floats gets the same stereo, mixed down or padded, in its own format.
@@ -40,6 +61,12 @@ where
     // visualizers are fed as evenly as before. a device that will not take
     // that is opened as it comes
     let larger = match *supported.buffer_size() {
+        // what android reports as its smallest is in bytes, for another api,
+        // and as a buffer would hold a third of a second
+        _ if cfg!(target_os = "android") => Some(cpal::StreamConfig {
+            buffer_size: cpal::BufferSize::Fixed(4_096),
+            ..config.clone()
+        }),
         cpal::SupportedBufferSize::Range { min, max } => Some(cpal::StreamConfig {
             buffer_size: cpal::BufferSize::Fixed(1_024_u32.clamp(min, max)),
             ..config.clone()
@@ -68,7 +95,7 @@ where
         (cpal::SampleFormat::F32, 2) => {
             let mut fill = fill;
             device
-                .build_output_stream::<f32, _, _>(config, move |data, _| fill(data), |_| {}, None)
+                .build_output_stream::<f32, _, _>(config, move |data, _| fill(data), |_| lost(), None)
                 .ok()
         }
         (cpal::SampleFormat::F32, _) => mapped_stream::<f32, F>(device, config, fill),
@@ -113,7 +140,7 @@ where
                     }
                 }
             },
-            |_| {},
+            |_| lost(),
             None,
         )
         .ok()
@@ -182,7 +209,7 @@ impl LocalOutput {
         let (opened, opening) = mpsc::sync_channel(1);
         let filled = Arc::clone(&shared);
         thread::Builder::new()
-            .name("swiftify-local-output".to_owned())
+            .name("swift-local-output".to_owned())
             .spawn(move || {
                 let Some((stream, rate)) = open_stereo_stream(move |out| filled.fill(out)) else {
                     let _ = opened.send(None);

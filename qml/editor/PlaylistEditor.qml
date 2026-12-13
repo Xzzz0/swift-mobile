@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Dialogs
-import Swiftify
+import Swift
 
 // a new playlist, or the open one's details (PlaylistEditorSheet): a cover
 // from the carousel, either a photo framed in the cropper or one of ten
@@ -276,6 +276,8 @@ iconShape: "bun"
     OutlinedTextField {
         id: descriptionField
         width: parent.width
+        // a jellyfin playlist has a name and nothing to say about itself
+        visible: root.local || !Jellyfin.active
         placeholder: qsTr("Description")
         minimumLines: 3
         maximumLines: 6

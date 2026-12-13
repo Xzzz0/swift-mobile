@@ -7,13 +7,13 @@
 
 #include <memory>
 
-struct SwiftifyCore;
+struct SwiftCore;
 
-namespace swiftify {
+namespace swift {
 
 class CoreRequest;
 
-/// spotify-core through its c abi (spotify-core/include/swiftify_core.h).
+/// spotify-core through its c abi (spotify-core/include/swift_core.h).
 class RustCore : public PlaybackCore {
     Q_OBJECT
 
@@ -35,6 +35,8 @@ public:
     QCoro::Task<> playFile(QString path) override;
     QCoro::Task<> restartAudioOutput() override;
     QCoro::Task<QString> lyricsJson(QString spotifyUri) override;
+    QCoro::Task<QString> socialConnectJson(QString request) override;
+    QCoro::Task<QString> tracksJson(QString uris) override;
     QCoro::Task<QString> playlistJson(QString playlistUri) override;
     QCoro::Task<QString> artistTopTracksJson(QString artistUri) override;
 
@@ -54,9 +56,15 @@ public:
     quint32 playbackDurationMs() const override;
     bool takeEndOfTrack() override;
 
-    bool playLiveBuffer(SwiftifyLiveBuffer *buffer) override;
+    bool playLiveBuffer(SwiftLiveBuffer *buffer) override;
     void stopLiveBuffer() override;
     quint32 liveOutputRate() const override;
+    bool skipRemote(bool forward) override;
+    bool playOnRemote(const QStringList &uris, int index, bool shuffle, bool repeat, bool repeatTrack) override;
+
+    /// lists this core as a spotify connect device from its next connection.
+    /// off when soloist, which is one already, plays the songs
+    void setConnectDeviceEnabled(bool enabled);
 
     void setSpectrumEnabled(bool enabled) override;
     int spectrumLevels(float *out, int capacity) const override;
@@ -65,11 +73,12 @@ private:
     void open();
     void close();
     void drainCompletions();
+    void handleRemoteEvent(const QString &json);
     /// starts a call through `start` and waits for its completion
     template <typename Start>
     QCoro::Task<QString> request(Start start);
 
-    SwiftifyCore *m_core = nullptr;
+    SwiftCore *m_core = nullptr;
     std::unique_ptr<QSocketNotifier> m_notifier;
     QHash<quint64, std::shared_ptr<CoreRequest>> m_pending;
     quint64 m_nextRequestId = 0;
@@ -78,6 +87,7 @@ private:
     int m_streamKbps = 0;
     QString m_cachePath;
     qint64 m_cacheBytes = 0;
+    bool m_connectDevice = false;
 };
 
-} // namespace swiftify
+} // namespace swift

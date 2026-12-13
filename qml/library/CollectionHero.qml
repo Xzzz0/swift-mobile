@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // the head of a playlist, album, artist or favourites page: glowing artwork
 // on a soft burst in its own colour, beside a kind chip, the title, a
@@ -20,10 +20,13 @@ Item {
     property alias artwork: artworkSlot.data
     readonly property real sideArtworkSpace: width - 2 * Appearance.sizes.pageMargin - 24 - 220
     readonly property bool stacked: sideArtworkSpace < 160
-    readonly property real artworkSize: stacked ? Math.min(176, (width - 2 * Appearance.sizes.pageMargin) * 0.5)
+    /// a phone: a small cover beside the title, the buttons under both, so
+    /// the songs start on the first screen
+    readonly property bool compact: App.mobile && stacked
+    readonly property real artworkSize: compact ? 112 : stacked ? Math.min(176, (width - 2 * Appearance.sizes.pageMargin) * 0.5)
                                               : Math.min(Appearance.sizes.headerArtwork, sideArtworkSpace)
 
-    implicitHeight: stacked ? artworkSize + details.implicitHeight + 100
+    implicitHeight: compact ? actionSlot.y + actionSlot.implicitHeight + 20 : stacked ? artworkSize + details.implicitHeight + 100
                             : Math.max(artworkSize, details.implicitHeight) + 80
 
     // the collection's own scatter of faint shapes, behind it all
@@ -40,7 +43,7 @@ Item {
         // how the page host finds it, to fly its cover home on the way back
         objectName: "heroArtwork"
         x: Appearance.sizes.pageMargin
-        y: 40
+        y: root.compact ? 16 : 40
         width: root.artworkSize
         height: width
 
@@ -93,8 +96,9 @@ Item {
     Column {
         id: details
         objectName: "heroDetails"
-        x: root.stacked ? Appearance.sizes.pageMargin : artworkBox.x + artworkBox.width + 24
-        y: root.stacked ? artworkBox.y + artworkBox.height + 20
+        x: root.compact ? artworkBox.x + artworkBox.width + 16 : root.stacked ? Appearance.sizes.pageMargin : artworkBox.x + artworkBox.width + 24
+        y: root.compact ? artworkBox.y + Math.max(0, (artworkBox.height - implicitHeight) / 2)
+                        : root.stacked ? artworkBox.y + artworkBox.height + 20
                         : 40 + Math.max(0, artworkBox.height - implicitHeight)
         width: Math.max(0, root.width - x - Appearance.sizes.pageMargin)
         spacing: 9
@@ -136,7 +140,7 @@ Item {
             maximumLineCount: 2
             wrapMode: Text.Wrap
             elide: Text.ElideRight
-            font.pixelSize: root.titleSize
+            font.pixelSize: root.compact ? Math.min(root.titleSize, 26) : root.titleSize
             font.weight: Font.Bold
         }
 
@@ -186,7 +190,10 @@ Item {
         Flow {
             id: actionSlot
             objectName: "heroActions"
-            width: parent.width
+            parent: root.compact ? root : details
+            x: root.compact ? Appearance.sizes.pageMargin : 0
+            y: root.compact ? Math.max(artworkBox.y + artworkBox.height, details.y + details.height) + 10 : 0
+            width: root.compact ? root.width - 2 * Appearance.sizes.pageMargin : details.width
             readonly property bool compactActions: width < 130
             readonly property real actionSize: Math.max(28, Math.min(48, (width - 30) / 4))
             topPadding: 6

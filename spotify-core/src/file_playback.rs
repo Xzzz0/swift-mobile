@@ -108,12 +108,16 @@ impl LocalTrackSource {
                     }
                 }
             }
-            if block.is_empty() {
-                return;
+            if !block.is_empty() {
+                self.pushed_frames
+                    .fetch_add(block.len() as u64, Ordering::Relaxed);
+                self.processed.extend(self.dsp.process(block));
             }
-            self.pushed_frames
-                .fetch_add(block.len() as u64, Ordering::Relaxed);
-            self.processed.extend(self.dsp.process(block));
+            // the end of the file: what tempo and pitch still hold back is
+            // the last of the song, not something to drop
+            if self.drained {
+                self.processed.extend(self.dsp.finish());
+            }
         }
     }
 }

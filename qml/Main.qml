@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import Qt.labs.platform as Platform
-import Swiftify
+import Swift
 
 // the main window: drawer, a content sheet with the top bar and the page, the
 // inspector beside it, and the player floating over the bottom.
@@ -15,17 +15,48 @@ ApplicationWindow {
     readonly property real zoom: Settings.zoom
     readonly property real layoutWidth: width / zoom
     readonly property real layoutHeight: height / zoom
-    readonly property real effectiveSidebarWidth: Math.max(132, Math.min(sidebarWidth, layoutWidth * 0.28))
-    readonly property bool inAppWindowControls: !App.macOS && (App.windows ? !Settings.nativeTitleBar : Settings.showWindowControls)
+    /// a phone has the sidebar as a drawer over the page
+    property bool drawerOpen: false
+    /// the bar along a phone's bottom, which the first setup does without
+    readonly property bool navigates: App.mobile && !UiState.needsSetup
+    readonly property real effectiveSidebarWidth: App.mobile ? Math.min(330, layoutWidth * 0.84) : Math.max(132, Math.min(sidebarWidth, layoutWidth * 0.28))
+    readonly property bool inAppWindowControls: !App.macOS && !App.mobile && (App.windows ? !Settings.nativeTitleBar : Settings.showWindowControls)
     /// the strip the traffic lights sit in, kept clear above the sidebar
     readonly property real titleBarInset: App.macOS ? Math.max(28, shell.SafeArea.margins.top)
+                                                 : App.mobile ? UiState.safeTop
                                                  : inAppWindowControls && !Settings.windowControlsOnRight ? 36 : 0
 
-    width: 1280
-    height: 780
-    minimumWidth: Math.ceil(526 * zoom)
-    minimumHeight: Math.ceil(410 * zoom)
-    readonly property bool rightPanelFits: layoutWidth - effectiveSidebarWidth - Appearance.sizes.sideSheetWidth - 32 >= 404
+    Binding { target: UiState; property: "safeTop"; value: App.mobile ? shell.SafeArea.margins.top : 0 }
+    Binding { target: UiState; property: "safeBottom"; value: App.mobile ? shell.SafeArea.margins.bottom : 0 }
+    Binding { target: UiState; property: "keyboardHeight"; value: App.mobile && Qt.inputMethod.visible ? Qt.inputMethod.keyboardRectangle.height / Screen.devicePixelRatio : 0 }
+    readonly property bool darkBehindStatusBar: immersiveReveal >= 1 || Appearance.colors.dark
+    onDarkBehindStatusBarChanged: App.setDarkSystemBars(darkBehindStatusBar)
+
+    /// a phone's way back: whatever lies on top, then the page, and from the
+    /// first one out of the app, which plays on
+    function goBack() {
+        if (drawerOpen) {
+            drawerOpen = false
+        } else if (UiState.immersiveOpen) {
+            UiState.immersiveOpen = false
+        } else if (UiState.needsSetup) {
+            if (UiState.setupService.length > 0) {
+                UiState.setupService = ""
+            } else {
+                App.moveToBackground()
+            }
+        } else if (Library.canGoBack) {
+            Library.goBack()
+        } else {
+            App.moveToBackground()
+        }
+    }
+
+    width: App.mobile ? 384 : 1280
+    height: App.mobile ? 832 : 780
+    minimumWidth: App.mobile ? 0 : Math.ceil(526 * zoom)
+    minimumHeight: App.mobile ? 0 : Math.ceil(410 * zoom)
+    readonly property bool rightPanelFits: !App.mobile && layoutWidth - effectiveSidebarWidth - Appearance.sizes.sideSheetWidth - 32 >= 404
 
     function closeCrowdedPanels() {
         if (!rightPanelFits) {
@@ -38,10 +69,10 @@ ApplicationWindow {
         target: Player
         function onPanelsChanged() { window.closeCrowdedPanels() }
     }
-    title: "Swiftify"
+    title: "Swift"
     // on linux the app draws its whole frame. on macos the content runs under
     // a transparent title bar that keeps the traffic lights and nothing else.
-    flags: App.macOS ? Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
+    flags: App.macOS || App.mobile ? Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
                      : App.windows ? Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint
                                              | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint
                      : Qt.Window | Qt.FramelessWindowHint
@@ -59,6 +90,7 @@ ApplicationWindow {
     Component.onCompleted: {
         if (App.windows) App.setNativeTitleBar(window, Settings.nativeTitleBar)
         findZoomedItems()
+        App.setDarkSystemBars(darkBehindStatusBar)
     }
 
     Connections {
@@ -74,6 +106,7 @@ ApplicationWindow {
     /// frames it never drew, and the display link woke the app for them on every
     /// tick
     readonly property bool onScreen: visible && visibility !== Window.Minimized
+                                     && (!App.mobile || Application.state !== Qt.ApplicationSuspended)
 
     function reveal() {
         window.show()
@@ -87,6 +120,11 @@ ApplicationWindow {
     // playing and no tray to come back from, closing it quits.
     onClosing: (close) => {
         if (App.quitting) {
+            return
+        }
+        if (App.mobile) {
+            close.accepted = false
+            App.moveToBackground()
             return
         }
         if (App.macOS || App.windows || Player.playing || (Settings.trayIcon && App.trayAvailable)) {
@@ -108,6 +146,11 @@ ApplicationWindow {
         function onImmersiveCloseRequested() {
             UiState.immersiveOpen = false
         }
+    }
+
+    Connections {
+        target: Jam
+        function onSongAdded(song: song) { toast.show(qsTr("Added “%1” to the jam").arg(song.name)) }
     }
 
     Connections {
@@ -134,6 +177,9 @@ ApplicationWindow {
             trackEditor.active = true
             const editor = trackEditor.item as LocalTrackEditor
             editor.openFor(song)
+        }
+        function onAddLyricsFileRequested(song: song) {
+            lyricsPicker.pickFor(song)
         }
         function onSettingsRequested() {
             // the settings show over this window: it comes back first, from
@@ -254,12 +300,59 @@ ApplicationWindow {
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             anchors.topMargin: 8 + window.titleBarInset
-            anchors.leftMargin: 8
+            anchors.bottomMargin: UiState.safeBottom
+            anchors.leftMargin: 8 - (App.mobile ? (1 - drawerScrim.openness) * (width + 24) : 0)
+            visible: !App.mobile || drawerScrim.openness > 0
+            z: App.mobile ? 2 : 0
             width: window.effectiveSidebarWidth
+        }
+        // the page goes dark behind the drawer; a tap there, or pushing it
+        // back out, shuts it
+        Rectangle {
+            id: drawerScrim
+            property real openness: window.drawerOpen ? 1 : 0
+
+            Behavior on openness {
+                NumberAnimation { duration: Appearance.motion(260); easing.type: Easing.OutCubic }
+            }
+            anchors.fill: parent
+            z: 1
+            visible: openness > 0
+            color: Qt.alpha(Appearance.colors.scrimOverlay, Appearance.colors.scrimOverlay.a * openness)
+
+            MouseArea {
+                property real startX
+                anchors.fill: parent
+                onPressed: (mouse) => startX = mouse.x
+                onPositionChanged: (mouse) => { if (mouse.x < startX - 40) window.drawerOpen = false }
+                onClicked: window.drawerOpen = false
+            }
+            Rectangle {
+                x: sidebar.x - 8
+                width: sidebar.width + 16
+                height: parent.height
+                color: Appearance.colors.layer0
+                topRightRadius: Appearance.rounding.large
+                bottomRightRadius: Appearance.rounding.large
+
+                // what lies between its rows is the drawer, not the page
+                MouseArea { anchors.fill: parent }
+            }
+        }
+        Connections {
+            target: Library
+            function onDestinationChanged() { window.drawerOpen = false }
+        }
+        Connections {
+            target: UiState
+            function onSettingsRequested() { window.drawerOpen = false }
+            function onCreatePlaylistRequested() { window.drawerOpen = false }
         }
 
         // drag the drawer's edge to resize it, within the mac app's 205-270
         MouseArea {
+            enabled: !App.mobile
+            visible: enabled
             anchors.left: sidebar.right
             anchors.top: parent.top
             anchors.bottom: parent.bottom
@@ -279,15 +372,17 @@ ApplicationWindow {
         Rectangle {
             id: sheet
             objectName: "mainSheet"
-            anchors.left: sidebar.right
-            anchors.leftMargin: 8
+            anchors.left: App.mobile ? parent.left : sidebar.right
+            anchors.leftMargin: App.mobile ? 0 : 8
             anchors.right: inspector.left
-            anchors.rightMargin: 8
+            anchors.rightMargin: App.mobile ? 0 : 8
             anchors.top: parent.top
-            anchors.topMargin: 8
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 8
-            radius: Appearance.rounding.large
+            anchors.topMargin: App.mobile ? 0 : 8
+            anchors.bottom: window.navigates ? bottomBar.top : parent.bottom
+            // the page shows through the hollow in the bar
+            anchors.bottomMargin: window.navigates ? -bottomBarOverlap : App.mobile ? 0 : 8
+            readonly property real bottomBarOverlap: 40
+            radius: App.mobile ? 0 : Appearance.rounding.large
             color: Appearance.colors.layer1
 
             // the pages fill the sheet: they scroll up under the top bar,
@@ -317,9 +412,29 @@ ApplicationWindow {
                 color: window.color
             }
 
+            // and under the clock, which it would run through; once a page
+            // is scrolled, under the whole top bar, whose buttons it would
+            // run through as well
+            Rectangle {
+                id: topScrim
+                readonly property Flickable page: pageContent.currentPage as Flickable
+                readonly property bool scrolled: page !== null && page.contentY - page.originY > 4 - page.topMargin
+                visible: App.mobile
+                width: parent.width
+                height: scrolled ? Appearance.sizes.topBarHeight + 14 : UiState.safeTop + 12
+                gradient: Gradient {
+                    GradientStop { position: 0.7; color: Appearance.colors.layer1 }
+                    GradientStop { position: 1; color: Qt.alpha(Appearance.colors.layer1, 0) }
+                }
+                Behavior on height {
+                    NumberAnimation { duration: Appearance.duration(160); easing.type: Easing.OutCubic }
+                }
+            }
+
             TopBar {
                 id: topBar
                 objectName: "mainTopBar"
+                visible: !App.mobile || !UiState.needsSetup
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
@@ -338,14 +453,79 @@ ApplicationWindow {
                 onDismissed: Errors.clear()
             }
 
+            // the page fades out toward the bar, rather than showing in pieces
+            // around the bubble
+            Rectangle {
+                visible: window.navigates
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: sheet.bottomBarOverlap + 62
+                gradient: Gradient {
+                    GradientStop { position: 0; color: Qt.alpha(Appearance.colors.layer1, 0) }
+                    GradientStop { position: 0.55; color: Appearance.colors.layer1 }
+                }
+            }
+
             PlayerBar {
+                id: playerBar
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 12
-                width: Math.max(0, Math.min(720, sheet.width - 36))
+                // clear of the bubble, too
+                anchors.bottomMargin: App.mobile ? sheet.bottomBarOverlap + 26 : 12
+                width: Math.max(0, Math.min(720, sheet.width - (App.mobile ? 16 : 36)))
                 Reveal.shown: !UiState.needsSetup
                 onImmersiveRequested: UiState.immersiveOpen = true
             }
+
+            UpdateCard {
+                id: updateCard
+                objectName: "updateCard"
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: playerBar.top
+                anchors.bottomMargin: 10
+                width: Math.min(560, sheet.width - 16)
+                wanted: App.mobile && !UiState.needsSetup && UiState.keyboardHeight === 0
+            }
+
+            // the tour, for whichever page shows; a drawer, the player or
+            // the settings over it speak for themselves
+            TourTip {
+                objectName: "pageTip"
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: playerBar.top
+                anchors.bottomMargin: 10
+                width: Math.min(560, sheet.width - 16)
+                place: {
+                    if (UiState.needsSetup || Session.evaluatingStoredLogin || UiState.immersiveOpen
+                        || window.drawerOpen || settings.active || UiState.keyboardHeight > 0 || updateCard.open) {
+                        return ""
+                    }
+                    switch (Library.page) {
+                    case Library.Page.Home: return "home"
+                    case Library.Page.Search: return "search"
+                    case Library.Page.Songs: return "songs"
+                    case Library.Page.Playlists:
+                    case Library.Page.PinnedPlaylists: return "playlists"
+                    case Library.Page.Playlist: return "playlist"
+                    case Library.Page.Album: return "album"
+                    case Library.Page.Artist: return "artist"
+                    case Library.Page.LocalFiles:
+                    case Library.Page.LocalTracks: return "local"
+                    default: return ""
+                    }
+                }
+            }
+        }
+
+        BottomBar {
+            id: bottomBar
+            visible: window.navigates
+            moreOpen: window.drawerOpen
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            onMoreRequested: window.drawerOpen = true
         }
 
         // the inspector: lyrics or the queue beside the page, outside the
@@ -665,7 +845,7 @@ ApplicationWindow {
         }
 
         sourceComponent: ImmersivePlayer {
-            windowControlsTopInset: window.inAppWindowControls ? appWindowControls.y + appWindowControls.height : 0
+            windowControlsTopInset: App.mobile ? UiState.safeTop : window.inAppWindowControls ? appWindowControls.y + appWindowControls.height : 0
             focus: true
             onCloseRequested: UiState.immersiveOpen = false
         }
@@ -751,14 +931,14 @@ ApplicationWindow {
     Binding {
         target: UiState
         property: "spinning"
-        value: Player.playing && window.visible
+        value: Player.playing && window.onScreen
     }
 
     // the analysis runs only while the window could show it
     Binding {
         target: Player
         property: "visualizerPresentationActive"
-        value: window.visible && (UiState.immersiveOpen
+        value: window.onScreen && (UiState.immersiveOpen
                ? Settings.immersiveVisualizer || Settings.livingBackdrop
                : Settings.playerBarVisualizer || Settings.trackListVisualizer)
     }
@@ -769,10 +949,10 @@ ApplicationWindow {
     Loader {
         active: App.trayAvailable && (Settings.trayIcon || (App.windows && !window.visible))
         sourceComponent: Platform.SystemTrayIcon {
-            objectName: "swiftifyTrayIcon"
+            objectName: "swiftTrayIcon"
             visible: true
-            icon.source: "qrc:/qt/qml/Swiftify/resources/swiftify-icon.png"
-            tooltip: Player.hasSong ? Player.currentSong.name + " — " + Player.currentSong.artists : "Swiftify"
+            icon.source: "qrc:/qt/qml/Swift/resources/swift-icon.png"
+            tooltip: Player.hasSong ? Player.currentSong.name + " — " + Player.currentSong.artists : "Swift"
             onActivated: (reason) => {
                 if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.DoubleClick) {
                     window.reveal()
@@ -781,7 +961,7 @@ ApplicationWindow {
 
             menu: Platform.Menu {
                 Platform.MenuItem {
-                    text: qsTr("Show Swiftify")
+                    text: qsTr("Show Swift")
                     onTriggered: window.reveal()
                 }
                 Platform.MenuItem {
@@ -791,7 +971,7 @@ ApplicationWindow {
                 }
                 Platform.MenuSeparator {}
                 Platform.MenuItem {
-                    text: qsTr("Quit Swiftify")
+                    text: qsTr("Quit Swift")
                     onTriggered: App.quit()
                 }
             }
@@ -839,6 +1019,10 @@ ApplicationWindow {
         id: songMenu
     }
 
+    LyricsPicker {
+        id: lyricsPicker
+    }
+
     Shortcut { sequence: "Space"; enabled: Player.hasSong; onActivated: Player.togglePlayback() }
     // on macos the menu bar carries these (MacMenuBar), and two owners of a
     // key would leave neither acting
@@ -857,7 +1041,8 @@ ApplicationWindow {
     // StandardKey.Back is "Alt+Left" both on Windows and Linux. Both Shortcuts thus have the
     // same key, which results in neither acting (see "Ctrl+..." Shortcuts)
     Shortcut { sequence: "Alt+Left"; enabled: App.macOS; onActivated: Library.goBack() }
-    Shortcut { sequences: [StandardKey.Back]; enabled: !App.macOS; onActivated: Library.goBack() }
+    Shortcut { sequences: [StandardKey.Back]; enabled: !App.macOS && !App.mobile; onActivated: Library.goBack() }
+    Shortcut { sequences: ["Back"]; enabled: App.mobile; onActivated: window.goBack() }
     // escape closes the page and goes back to the one before. an open menu
     // or dialog takes it first, the search field clears itself with it, and
     // the immersive player closes on its own
@@ -867,6 +1052,8 @@ ApplicationWindow {
         onActivated: Library.goBack()
     }
     TapHandler {
+        // a finger has no buttons, and would count as any of them
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         acceptedButtons: Qt.BackButton
         enabled: Library.canGoBack && !UiState.immersiveOpen
         onTapped: Library.goBack()

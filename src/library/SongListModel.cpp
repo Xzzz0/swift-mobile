@@ -4,7 +4,7 @@
 
 #include <functional>
 
-namespace swiftify {
+namespace swift {
 
 SongListModel::SongListModel(QObject *parent)
     : QAbstractListModel(parent)
@@ -183,4 +183,4 @@ int SongListModel::indexOfInstance(quint64 instanceId) const
     return -1;
 }
 
-} // namespace swiftify
+} // namespace swift

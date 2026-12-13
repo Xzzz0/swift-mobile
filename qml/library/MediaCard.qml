@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Templates as T
-import Swiftify
+import Swift
 
 // a shelf or grid card: artwork, a title of up to two lines and a subtitle.
 // pressing shrinks it slightly and dims it (MediaCardButtonStyle).
@@ -121,11 +121,15 @@ T.AbstractButton {
         }
     ]
 
+    onPressAndHold: if (App.mobile) secondaryClicked()
+
     HoverHandler {
         id: pointer
         cursorShape: Qt.PointingHandCursor
     }
     TapHandler {
+        // a finger has no buttons, and would count as any of them
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         acceptedButtons: Qt.RightButton
         onTapped: root.secondaryClicked()
     }

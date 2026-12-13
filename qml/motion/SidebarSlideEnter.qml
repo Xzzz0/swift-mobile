@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // end4's sidebarSlideEnter: side sheets and drawers opening.
 NumberAnimation {

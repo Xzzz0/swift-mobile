@@ -69,20 +69,29 @@ impl DspSettings {
         self.gains_db.iter().any(|gain| gain.abs() > 0.01)
     }
 
-    /// how much faster the input is read. multiplies pitch, divides duration.
+    /// how much faster the input is read by the resampler: tempo and key
+    /// together, when the key follows the tempo. multiplies pitch, divides
+    /// duration.
     fn resample_ratio(&self) -> f32 {
-        let pitch = 2f32.powf(self.pitch_semitones / 12.0);
         if self.preserves_pitch {
-            pitch
+            1.0
         } else {
-            pitch * self.tempo
+            2f32.powf(self.pitch_semitones / 12.0) * self.tempo
         }
     }
 
-    /// how much the resampled audio is stretched back out. multiplies duration, leaves
-    /// pitch alone.
-    fn stretch_factor(&self) -> f32 {
-        self.resample_ratio() / self.tempo
+    /// the stretch's tempo and key, each without the other, when the key is
+    /// kept apart from the tempo: a duration divisor and a frequency factor
+    fn stretch_tempo(&self) -> f32 {
+        if self.preserves_pitch { self.tempo } else { 1.0 }
+    }
+
+    fn transpose(&self) -> f32 {
+        if self.preserves_pitch {
+            2f32.powf(self.pitch_semitones / 12.0)
+        } else {
+            1.0
+        }
     }
 }
 
@@ -132,6 +141,35 @@ pub(crate) struct DspProcessor {
     equalizers: [ChannelEqualizer; CHANNELS],
     resampler: Resampler,
     stretch: TimeStretch,
+    limiter: Limiter,
+    /// the level the equalizer's input is turned down to, so a curve that
+    /// lifts the bass does not lift a loud master past full scale; eased
+    /// towards `preamp_target` so moving a slider never clicks
+    preamp: f32,
+    preamp_target: f32,
+    /// a stage, once used, stays in the chain until the next track, even at a
+    /// factor of one where it changes nothing: taking it out would drop what
+    /// it holds and click, and dragging the pitch through zero would stutter.
+    resampling: bool,
+    stretching: bool,
+    /// frames the track should have come to so far at the tempos it was
+    /// played at, and frames handed out, so finish() knows how much of what
+    /// the stages still hold is the track and how much the silence after it.
+    expected: f64,
+    emitted: u64,
+    /// the last of what was handed out, interleaved: a stage switched on
+    /// mid-song starts from the music before it rather than from nothing,
+    /// which left a gap at the moment the key was first moved.
+    recent: Vec<f32>,
+}
+
+/// frames of the music already played a stage is primed with: more than
+/// either stage reaches back.
+const RECENT_FRAMES: usize = 8_192;
+
+/// the last RECENT_FRAMES frames of `recent`, or fewer at a track's start
+fn latest(recent: &[f32]) -> &[f32] {
+    &recent[recent.len().saturating_sub(RECENT_FRAMES * CHANNELS)..]
 }
 
 impl DspProcessor {
@@ -140,8 +178,16 @@ impl DspProcessor {
         Self {
             generation: shared.generation(),
             equalizers: std::array::from_fn(|_| ChannelEqualizer::new(settings.gains_db)),
-            resampler: Resampler::default(),
+            resampler: Resampler::new(),
             stretch: TimeStretch::new(),
+            limiter: Limiter::default(),
+            preamp: preamp_for(settings.gains_db),
+            preamp_target: preamp_for(settings.gains_db),
+            resampling: false,
+            stretching: false,
+            expected: 0.0,
+            emitted: 0,
+            recent: Vec::with_capacity(RECENT_FRAMES * CHANNELS * 2),
             settings,
             shared,
         }
@@ -150,28 +196,101 @@ impl DspProcessor {
     /// drops every buffer. called between tracks, so the tail of one cannot
     /// be overlap-added onto the head of the next.
     pub(crate) fn reset(&mut self) {
-        self.resampler = Resampler::default();
+        self.resampler = Resampler::new();
         self.stretch = TimeStretch::new();
+        self.limiter = Limiter::default();
+        self.resampling = false;
+        self.stretching = false;
+        self.expected = 0.0;
+        self.emitted = 0;
+        self.recent.clear();
+    }
+
+    /// what the stages still hold once the track has run out: the stretch
+    /// keeps most of a frame back, which was cut off the end.
+    pub(crate) fn finish(&mut self) -> Vec<f32> {
+        let mut output = Vec::new();
+        if !self.stretching && !self.resampling {
+            return output;
+        }
+        let owed = (self.expected.round() as u64).saturating_sub(self.emitted) as usize;
+        let silence = vec![0.0; 4_096 * CHANNELS];
+        // enough silence to push the last of it through either stage
+        for _ in 0..16 {
+            if output.len() >= owed * CHANNELS {
+                break;
+            }
+            output.extend(self.shape(silence.clone()));
+        }
+        output.truncate(owed * CHANNELS);
+        self.emitted += (output.len() / CHANNELS) as u64;
+        output
     }
 
     pub(crate) fn process(&mut self, samples: Vec<f32>) -> Vec<f32> {
         self.refresh();
 
         let mut samples = samples;
-        if self.settings.equalizes() {
-            for (index, sample) in samples.iter_mut().enumerate() {
-                *sample = self.equalizers[index % CHANNELS].process(*sample);
+        self.equalize_only(&mut samples);
+
+        // with pitch following the tempo it is not stretched but resampled
+        // by the tempo; either way a track comes out 1 / tempo as long
+        let tempo = if self.settings.preserves_pitch {
+            self.settings.tempo
+        } else {
+            self.settings.resample_ratio()
+        };
+        self.expected += (samples.len() / CHANNELS) as f64 / tempo as f64;
+        let output = self.shape(samples);
+        self.emitted += (output.len() / CHANNELS) as u64;
+        if !self.stretching || !self.resampling {
+            self.remember(&output);
+        }
+        output
+    }
+
+    fn remember(&mut self, output: &[f32]) {
+        self.recent.extend_from_slice(output);
+        let limit = RECENT_FRAMES * CHANNELS;
+        if self.recent.len() > limit * 2 {
+            self.recent.drain(..self.recent.len() - limit);
+        }
+    }
+
+
+
+    fn shape(&mut self, samples: Vec<f32>) -> Vec<f32> {
+        let mut samples = samples;
+
+        // the key kept apart from the tempo goes through the stretch, which
+        // moves both; the key following the tempo is the resampler alone
+        let (tempo, transpose) = (self.settings.stretch_tempo(), self.settings.transpose());
+        if !self.stretching && ((tempo - 1.0).abs() > 1e-4 || (transpose - 1.0).abs() > 1e-4) {
+            self.stretching = true;
+            // what was handed out is the stretch's own input only while
+            // nothing was resampling it
+            if !self.resampling {
+                self.stretch.prime(latest(&self.recent));
             }
         }
+        if self.stretching {
+            samples = self.stretch.process(&samples, tempo, transpose);
+        }
 
-        let ratio = self.settings.resample_ratio();
-        if (ratio - 1.0).abs() > 1e-4 {
+        let ratio = self.settings.resample_ratio() as f64;
+        if !self.resampling && (ratio - 1.0).abs() > 1e-4 {
+            self.resampling = true;
+            self.resampler.prime(latest(&self.recent));
+        }
+        if self.resampling {
             samples = self.resampler.process(&samples, ratio);
         }
 
-        let stretch = self.settings.stretch_factor();
-        if (stretch - 1.0).abs() > 1e-4 {
-            samples = self.stretch.process(&samples, stretch);
+        // a loud master can come out of the equalizer or either stage a
+        // little over full scale, where the device would clip it, and
+        // clipping crackles
+        if self.stretching || self.resampling || self.settings.equalizes() {
+            self.limiter.process(&mut samples);
         }
 
         samples
@@ -181,9 +300,23 @@ impl DspProcessor {
     /// slowed down nor sped up, so tempo and pitch are left out
     pub(crate) fn equalize(&mut self, samples: &mut [f32]) {
         self.refresh();
+        self.equalize_only(samples);
         if self.settings.equalizes() {
-            for (index, sample) in samples.iter_mut().enumerate() {
-                *sample = self.equalizers[index % CHANNELS].process(*sample);
+            self.limiter.process(samples);
+        }
+    }
+
+    /// the equalizer, its input turned down first by as much as the curve
+    /// lifts anything
+    fn equalize_only(&mut self, samples: &mut [f32]) {
+        if !self.settings.equalizes() && (self.preamp - 1.0).abs() < 1e-4 {
+            self.preamp = 1.0;
+            return;
+        }
+        for frame in samples.chunks_exact_mut(CHANNELS) {
+            self.preamp += (self.preamp_target - self.preamp) * PREAMP_EASE;
+            for (channel, sample) in frame.iter_mut().enumerate() {
+                *sample = self.equalizers[channel].process(*sample * self.preamp);
             }
         }
     }
@@ -199,12 +332,50 @@ impl DspProcessor {
             for equalizer in &mut self.equalizers {
                 equalizer.retune(settings.gains_db);
             }
+            self.preamp_target = preamp_for(settings.gains_db);
         }
         self.settings = settings;
     }
 }
 
 // mark: - equalizer
+
+/// how much of the curve's lift is let through to the limiter rather than
+/// taken off ahead of the equalizer: a little, so a bass boost still sounds
+/// like one, but not so much that the limiter is always at work.
+const PREAMP_ALLOWANCE_DB: f32 = 1.0;
+/// the preamp follows a slider over a few tens of milliseconds.
+const PREAMP_EASE: f32 = 0.0015;
+
+/// the most the whole curve lifts any frequency, in decibels. the bands
+/// overlap, so two lifted side by side lift the space between them more than
+/// either alone: the response is measured, not the sliders read.
+fn curve_peak_db(gains_db: [f32; EQ_BAND_COUNT]) -> f32 {
+    if gains_db.iter().all(|gain| gain.abs() <= 0.01) {
+        return 0.0;
+    }
+    let bands: Vec<Biquad> = gains_db
+        .iter()
+        .enumerate()
+        .map(|(index, gain)| Biquad::peaking(EQ_FREQUENCIES[index], EQ_Q, *gain))
+        .collect();
+    let mut peak = 0.0f32;
+    const POINTS: usize = 400;
+    for point in 0..POINTS {
+        // 20 Hz to 20 kHz, evenly in octaves
+        let frequency = 20.0 * 1000f32.powf(point as f32 / (POINTS - 1) as f32);
+        let omega = TAU * frequency / SAMPLE_RATE as f32;
+        let gain: f32 = bands.iter().map(|band| band.magnitude(omega)).product();
+        peak = peak.max(20.0 * gain.log10());
+    }
+    peak
+}
+
+/// the linear gain ahead of the equalizer for a curve
+fn preamp_for(gains_db: [f32; EQ_BAND_COUNT]) -> f32 {
+    let cut_db = (curve_peak_db(gains_db) - PREAMP_ALLOWANCE_DB).max(0.0);
+    10f32.powf(-cut_db / 20.0)
+}
 
 /// direct form i. peaking filters in series, one per band.
 #[derive(Clone, Copy, Default)]
@@ -237,6 +408,15 @@ impl Biquad {
             a2: (1.0 - alpha / amplitude) / a0,
             ..Default::default()
         }
+    }
+
+    /// how much the filter scales a tone at `omega` radians a sample
+    fn magnitude(&self, omega: f32) -> f32 {
+        let (c1, s1) = (omega.cos(), omega.sin());
+        let (c2, s2) = ((2.0 * omega).cos(), (2.0 * omega).sin());
+        let (num_re, num_im) = (self.b0 + self.b1 * c1 + self.b2 * c2, -(self.b1 * s1 + self.b2 * s2));
+        let (den_re, den_im) = (1.0 + self.a1 * c1 + self.a2 * c2, -(self.a1 * s1 + self.a2 * s2));
+        ((num_re * num_re + num_im * num_im) / (den_re * den_re + den_im * den_im)).sqrt()
     }
 
     fn process(&mut self, x: f32) -> f32 {
@@ -293,192 +473,332 @@ impl ChannelEqualizer {
     }
 }
 
+// mark: - limiting
+
+/// where the limiter holds the level, and where the soft clip after it
+/// starts to bend what still gets past.
+const LIMIT_CEILING: f32 = 0.95;
+const LIMIT_KNEE: f32 = 0.9;
+/// about half a millisecond down, and a tenth of a second back up.
+const LIMIT_ATTACK: f32 = 0.045;
+const LIMIT_RELEASE: f32 = 0.000_227;
+
+/// turns the whole of a loud passage down a little, rather than flattening
+/// its peaks, and rounds off the little that is left over the top.
+struct Limiter {
+    gain: f32,
+}
+
+impl Default for Limiter {
+    fn default() -> Self {
+        Self { gain: 1.0 }
+    }
+}
+
+impl Limiter {
+    fn process(&mut self, samples: &mut [f32]) {
+        for frame in samples.chunks_exact_mut(CHANNELS) {
+            let peak = frame.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+            let target = if peak > LIMIT_CEILING { LIMIT_CEILING / peak } else { 1.0 };
+            let rate = if target < self.gain { LIMIT_ATTACK } else { LIMIT_RELEASE };
+            self.gain += (target - self.gain) * rate;
+            for sample in frame {
+                *sample = soft_clip(*sample * self.gain);
+            }
+        }
+    }
+}
+
+/// untouched up to the knee, then bent smoothly towards full scale and
+/// never past it
+fn soft_clip(sample: f32) -> f32 {
+    let level = sample.abs();
+    if level <= LIMIT_KNEE {
+        return sample;
+    }
+    let room = 1.0 - LIMIT_KNEE;
+    (LIMIT_KNEE + room * ((level - LIMIT_KNEE) / room).tanh()).copysign(sample)
+}
+
 // mark: - resampling
 
-/// linear interpolation. changes tempo and pitch together, which is exactly
-/// the slowed or sped-up sound when pitch is not being preserved, and is the
-/// pitch stage of the chain when it is.
-#[derive(Default)]
+/// zero crossings of the sinc either side of a sample, at full bandwidth. a
+/// lower cutoff widens the kernel by as much, so the filter keeps its shape.
+const SINC_ZEROS: usize = 16;
+/// table entries per zero crossing; the kernel is read between them linearly.
+const SINC_RESOLUTION: usize = 512;
+/// the furthest the resampler is ever asked to read ahead: an octave up on top
+/// of double speed with the pitch following it.
+const MAX_RATIO: f64 = 4.0;
+/// frames of history and lookahead the widest kernel needs.
+const SINC_REACH: usize = (SINC_ZEROS as f64 * MAX_RATIO) as usize + 2;
+
+/// a kaiser-windowed sinc, one side of it, from 0 to SINC_ZEROS crossings.
+fn sinc_table() -> Vec<f32> {
+    const BETA: f64 = 8.6;
+    // zeroth-order modified bessel function, by its series
+    let bessel = |x: f64| {
+        let (mut sum, mut term, mut k) = (1.0, 1.0, 1.0);
+        while term > sum * 1e-12 {
+            term *= (x / (2.0 * k)).powi(2);
+            sum += term;
+            k += 1.0;
+        }
+        sum
+    };
+    let length = SINC_ZEROS * SINC_RESOLUTION;
+    (0..=length + 1)
+        .map(|index| {
+            let x = index as f64 / SINC_RESOLUTION as f64;
+            if x >= SINC_ZEROS as f64 {
+                return 0.0;
+            }
+            let sinc = if index == 0 {
+                1.0
+            } else {
+                (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x)
+            };
+            let edge = x / SINC_ZEROS as f64;
+            let window = bessel(BETA * (1.0 - edge * edge).sqrt()) / bessel(BETA);
+            (sinc * window) as f32
+        })
+        .collect()
+}
+
+/// band-limited resampling with a windowed sinc. changes tempo and pitch
+/// together, which is exactly the slowed or sped-up sound when pitch is not
+/// being preserved, and is the pitch stage of the chain when it is. reading
+/// faster than real time lowers the cutoff with it, so what would fold back
+/// past nyquist is filtered out rather than heard as a metallic hiss, and
+/// reading slower interpolates without the dull, grainy edges a straight line
+/// between samples leaves.
 struct Resampler {
-    /// fractional read position within the block, carried across calls.
-    position: f32,
-    /// last frame of the previous block, so interpolation has somewhere to
-    /// come from at a block boundary.
-    carry: [f32; CHANNELS],
+    table: Vec<f32>,
+    /// interleaved, with SINC_REACH frames of history kept before position.
+    input: Vec<f32>,
+    /// fractional read position, in frames, into input.
+    position: f64,
     primed: bool,
 }
 
 impl Resampler {
-    fn process(&mut self, input: &[f32], ratio: f32) -> Vec<f32> {
-        let frames = input.len() / CHANNELS;
-        if frames == 0 {
+    fn new() -> Self {
+        Self {
+            table: sinc_table(),
+            input: Vec::new(),
+            position: SINC_REACH as f64,
+            primed: false,
+        }
+    }
+
+    fn kernel(&self, distance: f64) -> f32 {
+        let at = distance.abs() * SINC_RESOLUTION as f64;
+        let index = at as usize;
+        if index + 1 >= self.table.len() {
+            return 0.0;
+        }
+        let fraction = (at - index as f64) as f32;
+        self.table[index] + (self.table[index + 1] - self.table[index]) * fraction
+    }
+
+    /// starts from the music before it, rather than from its own first frame
+    /// held: `history`, interleaved, the latest last
+    fn prime(&mut self, history: &[f32]) {
+        let frames = history.len() / CHANNELS;
+        if frames == 0 || self.primed {
+            return;
+        }
+        // short of SINC_REACH, the earliest frame there is is held before it
+        for _ in frames..SINC_REACH {
+            self.input.extend_from_slice(&history[..CHANNELS]);
+        }
+        let from = frames.saturating_sub(SINC_REACH) * CHANNELS;
+        self.input.extend_from_slice(&history[from..frames * CHANNELS]);
+        self.primed = true;
+    }
+
+    fn process(&mut self, input: &[f32], ratio: f64) -> Vec<f32> {
+        if input.len() < CHANNELS {
             return Vec::new();
         }
         if !self.primed {
-            self.carry = [input[0], input[1.min(input.len() - 1)]];
+            // history of the first frame held, rather than silence, so a
+            // stage switched on mid-song does not start from a step
+            for _ in 0..SINC_REACH {
+                self.input.extend_from_slice(&input[..CHANNELS]);
+            }
             self.primed = true;
         }
+        self.input.extend_from_slice(input);
 
-        let mut output = Vec::with_capacity((frames as f32 / ratio) as usize * CHANNELS + 4);
-        let limit = frames as f32;
-        while self.position < limit {
-            let index = self.position.floor() as usize;
-            let fraction = self.position - index as f32;
-            for channel in 0..CHANNELS {
-                let a = if index == 0 {
-                    self.carry[channel]
-                } else {
-                    input[(index - 1) * CHANNELS + channel]
-                };
-                let b = input[index * CHANNELS + channel];
-                output.push(a + (b - a) * fraction);
+        let ratio = ratio.clamp(1.0 / MAX_RATIO, MAX_RATIO);
+        let cutoff = (1.0 / ratio).min(1.0);
+        let reach = (SINC_ZEROS as f64 / cutoff).ceil() as isize;
+        let frames = (self.input.len() / CHANNELS) as isize;
+
+        let mut output = Vec::with_capacity((input.len() as f64 / ratio) as usize + 2 * CHANNELS);
+        while (self.position.floor() as isize) + reach + 1 < frames {
+            let base = self.position.floor() as isize;
+            let mut sums = [0.0f32; CHANNELS];
+            let mut total = 0.0f32;
+            for frame in (base - reach + 1)..=(base + reach) {
+                let weight = self.kernel((self.position - frame as f64) * cutoff);
+                if weight == 0.0 {
+                    continue;
+                }
+                total += weight;
+                let offset = frame as usize * CHANNELS;
+                for (channel, sum) in sums.iter_mut().enumerate() {
+                    *sum += self.input[offset + channel] * weight;
+                }
             }
+            // the weights sum to one in theory; dividing by what they came to
+            // keeps a steady level from rippling with the fractional position
+            let scale = if total.abs() > 1e-6 { 1.0 / total } else { 0.0 };
+            output.extend(sums.iter().map(|sum| sum * scale));
             self.position += ratio;
         }
-        self.position -= limit;
 
-        self.carry
-            .copy_from_slice(&input[(frames - 1) * CHANNELS..frames * CHANNELS]);
+        // keep only what the widest kernel can still reach back to
+        let keep_from = (self.position.floor() as isize - SINC_REACH as isize).max(0) as usize;
+        if keep_from > 0 {
+            self.input.drain(..keep_from * CHANNELS);
+            self.position -= keep_from as f64;
+        }
         output
     }
 }
 
 // mark: - time stretching
 
-/// frame length, per channel. about 23 ms at 44.1 khz, which is long enough to
-/// hold a bass period and short enough not to smear transients.
-const FRAME: usize = 1_024;
-const SYNTHESIS_HOP: usize = FRAME / 2;
-/// how far the search may slide a frame to find a phase-aligned join.
-const SEARCH: isize = 256;
-/// the correlation search runs on every fourth sample, then refines. a full
-/// search costs about sixteen times as much for no audible gain.
-const COARSE: isize = 4;
-const COMPACT_AFTER_FRAMES: usize = FRAME * 4;
+/// signalsmith stretch (src/stretch.cpp, vendor/signalsmith-stretch)
+#[repr(C)]
+struct StretchHandle {
+    _private: [u8; 0],
+}
 
-/// wsola: overlap-add at a fixed output rate, taking each frame from wherever nearby it
-/// lines up best with what has already been written.
+unsafe extern "C" {
+    fn swift_stretch_create(channels: i32, sample_rate: f32) -> *mut StretchHandle;
+    fn swift_stretch_destroy(handle: *mut StretchHandle);
+    fn swift_stretch_input_latency(handle: *const StretchHandle) -> usize;
+    fn swift_stretch_output_latency(handle: *const StretchHandle) -> usize;
+    fn swift_stretch_set_transpose(handle: *mut StretchHandle, factor: f32);
+    fn swift_stretch_seek(handle: *mut StretchHandle, input: *mut f32, frames: usize, rate: f64);
+    fn swift_stretch_process(
+        handle: *mut StretchHandle,
+        input: *mut f32,
+        input_frames: usize,
+        output: *mut f32,
+        output_frames: usize,
+    );
+}
+
+/// tempo and key moved apart, by signalsmith stretch. what was here before,
+/// pieces of the recording overlap-added (wsola) and then a phase vocoder of
+/// its own, crackled at the joins and sounded washed out; this keeps a mix
+/// sounding like itself.
+///
+/// made when first used, since it takes a few hundred kilobytes, and
+/// started either from the music just played or, at a track's start, from
+/// silence. what comes out at first lags what goes in by the library's
+/// latency, and is thrown away, so the music carries on where it was.
 struct TimeStretch {
-    /// interleaved, and consumed from the front as frames are taken.
-    input: Vec<f32>,
-    /// the part of the last output frame not yet emitted, waiting to be
-    /// overlap-added with the next one.
-    tail: Vec<f32>,
-    window: Vec<f32>,
-    /// fractional read position, in frames, from the head of input.
-    read: f64,
+    handle: Option<std::ptr::NonNull<StretchHandle>>,
+    transpose: f32,
+    /// input frames not yet turned into whole output frames, as output
+    fraction: f64,
+    /// output frames still to be thrown away
+    discard: usize,
+    history: Vec<f32>,
+}
+
+// SAFETY: the handle is owned here alone and only ever used through &mut self
+unsafe impl Send for TimeStretch {}
+
+impl Drop for TimeStretch {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            // SAFETY: made by swift_stretch_create and not used again
+            unsafe { swift_stretch_destroy(handle.as_ptr()) }
+        }
+    }
 }
 
 impl TimeStretch {
     fn new() -> Self {
         Self {
-            input: Vec::new(),
-            tail: vec![0.0; (FRAME - SYNTHESIS_HOP) * CHANNELS],
-            window: (0..FRAME)
-                .map(|index| {
-                    let phase = TAU * index as f32 / FRAME as f32;
-                    0.5 - 0.5 * phase.cos()
-                })
-                .collect(),
-            // starts a search window in, so the very first frame has room to
-            // slide backwards. at zero the search could never fit and the
-            // loop below never ran at all.
-            read: SEARCH as f64,
+            handle: None,
+            transpose: 1.0,
+            fraction: 0.0,
+            discard: 0,
+            history: Vec::new(),
         }
     }
 
-    fn process(&mut self, input: &[f32], stretch: f32) -> Vec<f32> {
-        self.input.extend_from_slice(input);
-
-        let analysis_hop = (SYNTHESIS_HOP as f64 / stretch as f64).max(1.0);
-        let overlap = FRAME - SYNTHESIS_HOP;
-        let mut output = Vec::with_capacity(input.len());
-
-        loop {
-            let centre = self.read.floor() as isize;
-            // room for the whole frame, plus the search window either side.
-            let last = centre + SEARCH + FRAME as isize;
-            if centre - SEARCH < 0 || last as usize * CHANNELS > self.input.len() {
-                break;
-            }
-
-            let start = self.best_offset(centre);
-            for index in 0..overlap {
-                for channel in 0..CHANNELS {
-                    let sample = self.input[(start as usize + index) * CHANNELS + channel]
-                        * self.window[index];
-                    output.push(self.tail[index * CHANNELS + channel] + sample);
-                }
-            }
-
-            // what is left of this frame becomes the tail the next one joins.
-            for index in 0..overlap {
-                for channel in 0..CHANNELS {
-                    let source = start as usize + SYNTHESIS_HOP + index;
-                    self.tail[index * CHANNELS + channel] = self.input[source * CHANNELS + channel]
-                        * self.window[SYNTHESIS_HOP + index];
-                }
-            }
-
-            self.read += analysis_hop;
-
-            // drop what the search can no longer reach back to.
-            let consumed = (self.read.floor() as isize - SEARCH).max(0) as usize;
-            if consumed >= COMPACT_AFTER_FRAMES {
-                self.input.drain(..consumed * CHANNELS);
-                self.read -= consumed as f64;
-            }
+    /// the music just played, to start from once the stretch is made
+    fn prime(&mut self, history: &[f32]) {
+        if self.handle.is_none() {
+            self.history = history.to_vec();
         }
+    }
 
+    fn handle(&mut self, tempo: f32) -> *mut StretchHandle {
+        if let Some(handle) = self.handle {
+            return handle.as_ptr();
+        }
+        // SAFETY: a fresh instance, freed in drop
+        let handle = unsafe { swift_stretch_create(CHANNELS as i32, SAMPLE_RATE as f32) };
+        let handle = std::ptr::NonNull::new(handle).expect("signalsmith stretch could not be made");
+        let (input_latency, output_latency) = unsafe {
+            (
+                swift_stretch_input_latency(handle.as_ptr()),
+                swift_stretch_output_latency(handle.as_ptr()),
+            )
+        };
+        // the music before, as much as it reaches back, silence short of it
+        let mut lead = vec![0.0f32; input_latency * 2 * CHANNELS];
+        let length = self.history.len().min(lead.len());
+        let from = lead.len() - length;
+        lead[from..].copy_from_slice(&self.history[self.history.len() - length..]);
+        self.history = Vec::new();
+        // SAFETY: lead holds input_latency * 2 interleaved frames
+        unsafe {
+            swift_stretch_seek(handle.as_ptr(), lead.as_mut_ptr(), lead.len() / CHANNELS, f64::from(tempo));
+        }
+        self.discard = (input_latency as f64 / f64::from(tempo)).round() as usize + output_latency;
+        self.handle = Some(handle);
+        handle.as_ptr()
+    }
+
+    /// `tempo` divides the duration, `transpose` multiplies the frequencies
+    fn process(&mut self, input: &[f32], tempo: f32, transpose: f32) -> Vec<f32> {
+        let handle = self.handle(tempo);
+        if transpose != self.transpose {
+            self.transpose = transpose;
+            // SAFETY: a live handle
+            unsafe { swift_stretch_set_transpose(handle, transpose) }
+        }
+        let input_frames = input.len() / CHANNELS;
+        let exact = input_frames as f64 / f64::from(tempo.max(0.01)) + self.fraction;
+        let output_frames = exact.floor() as usize;
+        self.fraction = exact - output_frames as f64;
+
+        let mut input = input[..input_frames * CHANNELS].to_vec();
+        let mut output = vec![0.0f32; output_frames * CHANNELS];
+        // SAFETY: both buffers hold the frames given, interleaved
+        unsafe {
+            swift_stretch_process(
+                handle,
+                input.as_mut_ptr(),
+                input_frames,
+                output.as_mut_ptr(),
+                output_frames,
+            );
+        }
+        let skipped = self.discard.min(output_frames);
+        self.discard -= skipped;
+        output.drain(..skipped * CHANNELS);
         output
-    }
-
-    /// the frame start, within the search window, whose opening overlap best
-    /// matches the tail it is about to be added to.
-    fn best_offset(&self, centre: isize) -> isize {
-        let overlap = FRAME - SYNTHESIS_HOP;
-        let mut best = centre;
-        let mut best_score = f32::NEG_INFINITY;
-
-        let mut coarse = -SEARCH;
-        while coarse <= SEARCH {
-            let score = self.correlation(centre + coarse, overlap, COARSE as usize);
-            if score > best_score {
-                best_score = score;
-                best = centre + coarse;
-            }
-            coarse += COARSE;
-        }
-
-        let mut fine = best - COARSE + 1;
-        while fine < best + COARSE {
-            if fine >= centre - SEARCH && fine <= centre + SEARCH {
-                let score = self.correlation(fine, overlap, 1);
-                if score > best_score {
-                    best_score = score;
-                    best = fine;
-                }
-            }
-            fine += 1;
-        }
-        best
-    }
-
-    fn correlation(&self, start: isize, overlap: usize, step: usize) -> f32 {
-        if start < 0 {
-            return f32::NEG_INFINITY;
-        }
-        let start = start as usize;
-        let mut sum = 0.0;
-        let mut index = 0;
-        while index < overlap {
-            let offset = (start + index) * CHANNELS;
-            // the left channel alone is enough to find the join, and costs
-            // half of what mixing both down would.
-            sum += self.input[offset] * self.tail[index * CHANNELS];
-            index += step;
-        }
-        sum
     }
 }
 
@@ -522,6 +842,61 @@ mod tests {
         }
     }
 
+    fn full_scale_tone(frequency: f32, seconds: f32) -> Vec<f32> {
+        tone(frequency, seconds).into_iter().map(|sample| sample * 2.0).collect()
+    }
+
+    #[test]
+    fn a_bass_boost_on_a_loud_master_does_not_clip() {
+        let shared = SharedDsp::new();
+        shared.set(DspSettings {
+            gains_db: [7.0, 5.5, 2.5, 0.0, 0.0, 0.0],
+            ..DspSettings::default()
+        });
+        let mut processor = DspProcessor::new(shared);
+        let mut output = Vec::new();
+        for _ in 0..20 {
+            output.extend(processor.process(full_scale_tone(80.0, 0.05)));
+        }
+        let peak = output.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+        assert!(peak <= 1.0, "the boosted bass went past full scale: {peak}");
+        // turned down ahead of the equalizer, so the limiter only rounds it
+        // gently: past the first moments nothing comes near full scale
+        let near_full = output[output.len() / 2..]
+            .iter()
+            .filter(|sample| sample.abs() > 0.97)
+            .count();
+        assert_eq!(near_full, 0, "the settled tone was pushed against full scale");
+        // and the bass is still boosted against a flat curve
+        let mut flat = DspProcessor::new(SharedDsp::new());
+        let flat_peak = flat
+            .process(tone(80.0, 0.5))
+            .iter()
+            .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+        let mut boosted = DspProcessor::new({
+            let shared = SharedDsp::new();
+            shared.set(DspSettings {
+                gains_db: [7.0, 5.5, 2.5, 0.0, 0.0, 0.0],
+                ..DspSettings::default()
+            });
+            shared
+        });
+        let boosted_output = boosted.process(tone(1_000.0, 0.5));
+        let boosted_mid = boosted_output[boosted_output.len() / 2..]
+            .iter()
+            .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+        assert!(boosted_mid < flat_peak, "the mids should sit lower than the bass now");
+    }
+
+    #[test]
+    fn a_flat_curve_turns_nothing_down() {
+        assert_eq!(preamp_for([0.0; EQ_BAND_COUNT]), 1.0);
+        let peak = curve_peak_db([7.0, 5.5, 2.5, 0.0, 0.0, 0.0]);
+        assert!(peak >= 7.0 && peak < 12.0, "measured {peak} dB");
+        // a cut alone needs no headroom
+        assert_eq!(preamp_for([-6.0, 0.0, 0.0, 0.0, 0.0, 0.0]), 1.0);
+    }
+
     #[test]
     fn a_flat_chain_returns_the_audio_untouched() {
         let shared = SharedDsp::new();
@@ -540,11 +915,12 @@ mod tests {
         for _ in 0..40 {
             output.extend(processor.process(tone(440.0, 0.05)));
         }
+        output.extend(processor.finish());
 
         let input_frames = 40 * (SAMPLE_RATE as f32 * 0.05) as usize;
         let ratio = (output.len() / CHANNELS) as f32 / input_frames as f32;
         assert!(
-            (ratio - 2.0).abs() < 0.08,
+            (ratio - 2.0).abs() < 0.01,
             "expected roughly twice the frames, got {ratio}x"
         );
 
@@ -626,9 +1002,13 @@ mod tests {
             "a 12 dB boost at {} Hz should stand well above an untouched band",
             EQ_FREQUENCIES[0]
         );
+        // turned down by the preamp the boost needs, and otherwise alone
+        let preamp = preamp_for(boosted.gains_db);
+        assert!(preamp < 1.0, "a 12 dB boost needs headroom");
+        let expected = energy(&air_reference) * preamp * preamp;
         assert!(
-            (energy(&air) - energy(&air_reference)).abs() < energy(&air_reference) * 0.25,
-            "a band nobody touched should come out roughly as it went in"
+            (energy(&air) - expected).abs() < expected * 0.25,
+            "a band nobody touched should come out as it went in, but for the preamp"
         );
     }
 
@@ -645,5 +1025,137 @@ mod tests {
         assert_eq!(wild.gains_db[0], MAX_GAIN_DB);
         assert_eq!(wild.tempo, 2.0);
         assert_eq!(wild.pitch_semitones, 0.0);
+    }
+
+    /// what comes out of a shift that is not one of the partials going in,
+    /// in db against what is: the splices and the interpolation, heard as
+    /// crackle and hiss. the partials are not harmonics of one another, so
+    /// the signal never repeats and the stretch cannot hide its joins in a
+    /// period, as it could with a plain tone.
+    fn shift_noise(semitones: f32) -> f32 {
+        use rustfft::{FftPlanner, num_complex::Complex};
+
+        const PARTIALS: [(f32, f32); 5] = [
+            (55.0, 0.3),
+            (117.3, 0.25),
+            (231.7, 0.15),
+            (446.1, 0.1),
+            (873.9, 0.05),
+        ];
+        let frames = SAMPLE_RATE as usize * 2;
+        let input: Vec<f32> = (0..frames)
+            .flat_map(|frame| {
+                let time = frame as f32 / SAMPLE_RATE as f32;
+                let value: f32 = PARTIALS
+                    .iter()
+                    .map(|(frequency, amplitude)| (TAU * frequency * time).sin() * amplitude)
+                    .sum();
+                [value, value]
+            })
+            .collect();
+
+        let shared = SharedDsp::new();
+        shared.set(settings(1.0, semitones, true));
+        let mut processor = DspProcessor::new(shared);
+        let mut output = Vec::new();
+        for block in input.chunks(4_096) {
+            output.extend(processor.process(block.to_vec()));
+        }
+
+        let size = 32_768;
+        let start = output.len() / CHANNELS / 2 - size / 2;
+        let mut spectrum: Vec<Complex<f32>> = (0..size)
+            .map(|index| {
+                let window = 0.5 - 0.5 * (TAU * index as f32 / size as f32).cos();
+                Complex::new(output[(start + index) * CHANNELS] * window, 0.0)
+            })
+            .collect();
+        FftPlanner::new()
+            .plan_fft_forward(size)
+            .process(&mut spectrum);
+
+        let factor = 2f32.powf(semitones / 12.0);
+        let bin = SAMPLE_RATE as f32 / size as f32;
+        let (mut wanted, mut unwanted) = (0.0f64, 0.0f64);
+        for (index, value) in spectrum.iter().enumerate().take(size / 2).skip(1) {
+            let frequency = index as f32 * bin;
+            let near = PARTIALS
+                .iter()
+                .any(|(partial, _)| (frequency - partial * factor).abs() < 4.0 * bin);
+            if near {
+                wanted += value.norm_sqr() as f64;
+            } else {
+                unwanted += value.norm_sqr() as f64;
+            }
+        }
+        10.0 * (unwanted / wanted).log10() as f32
+    }
+
+    #[test]
+    fn shifting_the_key_stays_clean_both_ways() {
+        // stretching after resampling put the noise at the level of the music
+        // itself a fifth down, and above it a tone up
+        for semitones in [-12.0, -7.0, -2.0, 2.0, 7.0, 12.0] {
+            let noise = shift_noise(semitones);
+            assert!(
+                noise < -10.0,
+                "{semitones} semitones should leave the noise well under the music, got {noise:.1} dB"
+            );
+        }
+    }
+
+    #[test]
+    fn moving_the_key_mid_song_leaves_no_gap() {
+        // the stages used to start from nothing, and the music dropped out
+        // for a moment, a pop, as the key was first moved
+        let shared = SharedDsp::new();
+        let mut processor = DspProcessor::new(shared.clone());
+        let input = tone(220.0, 1.0);
+        let mut output = Vec::new();
+        for (index, block) in input.chunks(1_024 * CHANNELS).enumerate() {
+            if index == 20 {
+                shared.set(settings(1.0, -3.0, true));
+            }
+            output.extend(processor.process(block.to_vec()));
+        }
+        let window = 220 * CHANNELS;
+        let quietest = output[..output.len() - window]
+            .chunks(window)
+            .map(|chunk| (chunk.iter().map(|value| value * value).sum::<f32>() / chunk.len() as f32).sqrt())
+            .fold(f32::MAX, f32::min);
+        // a sine of 0.5 is 0.354 rms
+        assert!(quietest > 0.3, "the level should hold through the change, fell to {quietest}");
+    }
+
+    #[test]
+    fn a_stage_left_at_a_factor_of_one_hands_the_audio_back() {
+        let shared = SharedDsp::new();
+        shared.set(settings(1.0, -5.0, true));
+        let mut processor = DspProcessor::new(shared.clone());
+        // one unbroken tone: pieces of it started over would each begin
+        // with a jump of their own
+        let input = tone(330.0, 1.5);
+        let (first, second) = input.split_at(input.len() / 3);
+        processor.process(first.to_vec());
+
+        // back to the original key: the stages stay, and come out level
+        shared.set(settings(1.0, 0.0, true));
+        let mut output = Vec::new();
+        for block in second.chunks(2_205 * CHANNELS) {
+            output.extend(processor.process(block.to_vec()));
+        }
+        let settled = &output[output.len() / 2..];
+        let peak = settled
+            .iter()
+            .fold(0.0f32, |peak, value| peak.max(value.abs()));
+        assert!(
+            (peak - 0.5).abs() < 0.02,
+            "the level should hold at 0.5, got {peak}"
+        );
+        let frequency = crossings_per_second(settled);
+        assert!(
+            (frequency - 330.0).abs() < 10.0,
+            "the key should be back, measured {frequency} Hz"
+        );
     }
 }

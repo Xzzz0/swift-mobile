@@ -18,7 +18,7 @@
 class QQmlEngine;
 class QJSEngine;
 
-namespace swiftify {
+namespace swift {
 
 class ErrorCenter;
 class PlaybackCore;
@@ -35,7 +35,7 @@ class PlaybackController : public QObject {
     Q_CLASSINFO("RegisterEnumClassesUnscoped", "false")
     QML_SINGLETON
 
-    Q_PROPERTY(swiftify::Song currentSong READ currentSong NOTIFY currentSongChanged FINAL)
+    Q_PROPERTY(swift::Song currentSong READ currentSong NOTIFY currentSongChanged FINAL)
     Q_PROPERTY(bool hasSong READ hasSong NOTIFY currentSongChanged FINAL)
     /// how long the crossfade into the current song lasts, 0 when it started without one
     Q_PROPERTY(int crossfadeMs READ crossfadeMs NOTIFY currentSongChanged FINAL)
@@ -50,12 +50,13 @@ class PlaybackController : public QObject {
     Q_PROPERTY(RepeatMode repeatMode READ repeatMode NOTIFY repeatModeChanged FINAL)
     Q_PROPERTY(bool canSkipBackward READ canSkipBackward NOTIFY queueChanged FINAL)
     Q_PROPERTY(bool canSkipForward READ canSkipForward NOTIFY queueChanged FINAL)
-    Q_PROPERTY(swiftify::SongListModel *upNext READ upNext CONSTANT FINAL)
-    Q_PROPERTY(swiftify::SongListModel *previouslyPlayed READ previouslyPlayed CONSTANT FINAL)
+    Q_PROPERTY(swift::SongListModel *upNext READ upNext CONSTANT FINAL)
+    Q_PROPERTY(swift::SongListModel *previouslyPlayed READ previouslyPlayed CONSTANT FINAL)
 
-    Q_PROPERTY(swiftify::LyricsModel *lyrics READ lyrics CONSTANT FINAL)
+    Q_PROPERTY(swift::LyricsModel *lyrics READ lyrics CONSTANT FINAL)
     Q_PROPERTY(bool hasLyrics READ hasLyrics NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(bool lyricsSynchronized READ lyricsSynchronized NOTIFY lyricsChanged FINAL)
+    Q_PROPERTY(bool lyricsWordSynchronized READ lyricsWordSynchronized NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(QString lyricsProvider READ lyricsProvider NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(bool loadingLyrics READ isLoadingLyrics NOTIFY lyricsChanged FINAL)
     Q_PROPERTY(QString lyricsMessage READ lyricsMessage NOTIFY lyricsChanged FINAL)
@@ -117,6 +118,7 @@ public:
     LyricsModel *lyrics() const { return m_lyricsModel; }
     bool hasLyrics() const { return m_lyrics.has_value(); }
     bool lyricsSynchronized() const { return m_lyrics && m_lyrics->synchronized; }
+    bool lyricsWordSynchronized() const { return m_lyrics && m_lyrics->wordSynchronized; }
     QString lyricsProvider() const { return m_lyrics ? m_lyrics->provider : QString(); }
     bool isLoadingLyrics() const { return m_loadingLyrics; }
     QString lyricsMessage() const { return m_lyricsMessage; }
@@ -143,23 +145,23 @@ public:
     /// plays on its own.
     void play(const Song &song, const QList<Song> &queue, bool fromSearch = false);
     /// plays row `index` of a list, with the list as the queue
-    Q_INVOKABLE void playFromModel(swiftify::SongListModel *model, int index, bool fromSearch = false);
+    Q_INVOKABLE void playFromModel(swift::SongListModel *model, int index, bool fromSearch = false);
     /// plays the list from a random song with shuffle on
-    Q_INVOKABLE void shufflePlay(swiftify::SongListModel *model);
-    Q_INVOKABLE void playSong(const swiftify::Song &song);
+    Q_INVOKABLE void shufflePlay(swift::SongListModel *model);
+    Q_INVOKABLE void playSong(const swift::Song &song);
     /// debugging: plays a song whose load never finishes, so the loading
     /// animation of every visualizer can be watched for as long as wanted.
     /// it waits as a real load does, until paused, skipped or replaced
     Q_INVOKABLE void playLoadingTest();
     /// the never-loading song's uri
-    static constexpr auto kLoadingTestUri = "swiftify:debug:loading";
-    Q_INVOKABLE void playNext(const swiftify::Song &song);
-    Q_INVOKABLE void playLast(const swiftify::Song &song);
+    static constexpr auto kLoadingTestUri = "swift:debug:loading";
+    Q_INVOKABLE void playNext(const swift::Song &song);
+    Q_INVOKABLE void playLast(const swift::Song &song);
     /// songs of one's own whose files now say something else (an edit of
     /// their tags): the ones queued, playing or played take it on, each
     /// staying the occurrence it was
     void refreshSongDetails(const QList<Song> &fresh);
-    Q_INVOKABLE void playFromQueue(const swiftify::Song &song);
+    Q_INVOKABLE void playFromQueue(const swift::Song &song);
     Q_INVOKABLE void togglePlayback();
     Q_INVOKABLE void pause();
     /// play from where it is, rebuilding the output or reloading as needed
@@ -179,6 +181,10 @@ public:
     Q_INVOKABLE void toggleLyricsPanel();
     Q_INVOKABLE void toggleQueuePanel();
     Q_INVOKABLE void seekToLyricLine(int index);
+    /// copies an .lrc into the lyrics folder under the song's name, where it
+    /// stands in for lyrics spotify does not have. false when the file holds
+    /// no lyrics or cannot be copied
+    Q_INVOKABLE bool addLyricsFile(const swift::Song &song, const QUrl &file);
     Q_INVOKABLE void startSleepTimer(int seconds, const QString &fade);
     Q_INVOKABLE void cancelSleepTimer();
 
@@ -204,8 +210,10 @@ signals:
     void panelsChanged();
     void sleepTimerChanged();
     void analysisActiveChanged();
+    /// the audio device went away while a song played, which is paused now
+    void audioOutputLost();
     /// a song started from search results, for the search history
-    void playedFromSearch(const swiftify::Song &song);
+    void playedFromSearch(const swift::Song &song);
     /// state the system media session reflects changed
     void mediaStateChanged();
 
@@ -215,6 +223,9 @@ private:
                        quint32 crossfadeDurationMs = 0, quint32 initialPositionMs = 0);
     QCoro::Task<> runStartPlayback(Song song, CancelToken token, bool fromSearch, quint32 crossfadeDurationMs,
                                    quint32 initialPositionMs);
+    /// where the core finds a song it plays as a file: a file of the
+    /// person's own where it is, a jellyfin song once it is in the cache
+    QCoro::Task<QString> filePath(Song song);
     QCoro::Task<> runResume(CancelToken token);
     QCoro::Task<> restartAudioOutput(CancelToken token);
     QCoro::Task<> runLoadLyrics(Song song, CancelToken token);
@@ -252,6 +263,14 @@ private:
     void adoptRemoteSong(const Song &song);
     /// play or pause pressed elsewhere
     void followRemotePlaying(bool playing);
+    /// a song picked here while a phone is in charge goes through what it
+    /// follows, so the phone shows it; false if it is swift's own to play
+    bool playThroughRemote(const Song &song, const QList<Song> &queue);
+    /// the volume moved elsewhere; the core has it already
+    void followRemoteVolume(double volume);
+    void storeVolume(double volume);
+    /// the phone took playback elsewhere; the song stays, paused
+    void endRemote();
 
     PlaybackCore *m_core;
     SpotifySession *m_session;
@@ -315,4 +334,4 @@ private:
     bool m_loadingPulseWasVisible = true;
 };
 
-} // namespace swiftify
+} // namespace swift

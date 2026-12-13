@@ -5,6 +5,7 @@
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
 #include "playback/Lyrics.h"
+#include "playback/OnlineLyrics.h"
 #include "playback/PlaybackController.h"
 #include "spotify/CredentialStore.h"
 #include "spotify/SpotifySession.h"
@@ -22,7 +23,7 @@
 
 #include <utility>
 
-using namespace swiftify;
+using namespace swift;
 
 namespace {
 
@@ -122,7 +123,7 @@ private slots:
         notes.write("liner notes");
         notes.close();
 
-        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(storage.filePath(QStringLiteral("swift.conf")));
         LocalLibrary library(&settings, nullptr, storage.path());
         QSignalSpy scanned(&library, &LocalLibrary::scanned);
         QCOMPARE(library.addSources({QUrl::fromLocalFile(music.path())}), 1);
@@ -168,7 +169,7 @@ private slots:
         QTemporaryDir music;
         QTemporaryDir storage;
         QTemporaryDir elsewhere;
-        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(storage.filePath(QStringLiteral("swift.conf")));
         LocalLibrary library(&settings, nullptr, storage.path());
         const QStringList uris = addThreeSongs(library, music);
         QCOMPARE(uris.size(), 3);
@@ -301,7 +302,7 @@ private slots:
     {
         QTemporaryDir music;
         QTemporaryDir storage;
-        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(storage.filePath(QStringLiteral("swift.conf")));
         QStringList uris;
         {
             LocalLibrary library(&settings, nullptr, storage.path());
@@ -349,7 +350,7 @@ private slots:
         QFETCH(QByteArray, unreadable);
         QTemporaryDir music;
         QTemporaryDir storage;
-        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(storage.filePath(QStringLiteral("swift.conf")));
         const QString listPath = storage.filePath(QStringLiteral("local-playlists.json"));
         QString id;
         QString copy;
@@ -408,7 +409,7 @@ private slots:
     {
         QTemporaryDir music;
         QTemporaryDir storage;
-        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(storage.filePath(QStringLiteral("swift.conf")));
         ErrorCenter errors {nullptr};
         MemoryCredentialStore credentials;
         QNetworkAccessManager network;
@@ -492,7 +493,7 @@ private slots:
     {
         QTemporaryDir music;
         QTemporaryDir storage;
-        Settings settings(storage.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(storage.filePath(QStringLiteral("swift.conf")));
         LocalLibrary library(&settings, nullptr, storage.path());
         const QStringList uris = addThreeSongs(library, music);
         QCOMPARE(uris.size(), 3);
@@ -583,10 +584,182 @@ private slots:
         QVERIFY(!Lyrics::fromLrc(QStringLiteral("[ar:nobody]\n")));
     }
 
+    void lrcTimedWordByWordLightsEachWord()
+    {
+        const auto lyrics = Lyrics::fromLrc(QStringLiteral(
+            "[ti:Karaoke]\n"
+            "[00:10.00]<00:10.00>Lo<00:10.40>ver <00:10.80>boy <00:11.50>\n"
+            "[00:12.00]First [00:12.50]time\n"
+            "[00:14.00]<00:14.00>all at once\n"
+            "[00:20.00]plain line\n"));
+        QVERIFY(lyrics);
+        QVERIFY(lyrics->synchronized);
+        QVERIFY(lyrics->wordSynchronized);
+        QCOMPARE(lyrics->lines.size(), 4);
+
+        const LyricLine &first = lyrics->lines.at(0);
+        QCOMPARE(first.words, QStringLiteral("Lover boy"));
+        QCOMPARE(first.syllables.size(), 3);
+        QCOMPARE(first.syllables.at(0).text, QStringLiteral("Lo"));
+        QVERIFY(!first.syllables.at(0).spaceAfter);
+        QCOMPARE(first.syllables.at(1).startTimeMs, 10'400u);
+        QCOMPARE(first.syllables.at(1).endTimeMs, 10'800u);
+        QVERIFY(first.syllables.at(1).spaceAfter);
+        QCOMPARE(first.syllables.at(2).endTimeMs, 11'500u);
+
+        // [ ] times inside the line, words ahead of them starting with it
+        const LyricLine &second = lyrics->lines.at(1);
+        QCOMPARE(second.words, QStringLiteral("First time"));
+        QCOMPARE(second.syllables.at(0).startTimeMs, 12'000u);
+        QCOMPARE(second.syllables.at(1).startTimeMs, 12'500u);
+        // the last word, with no end of its own, is held a while
+        QCOMPARE(second.syllables.at(1).endTimeMs, 14'000u);
+
+        // words under one time with no end share a little while
+        const LyricLine &third = lyrics->lines.at(2);
+        QCOMPARE(third.syllables.size(), 3);
+        QCOMPARE(third.syllables.at(2).text, QStringLiteral("once"));
+        QCOMPARE(third.syllables.at(1).startTimeMs, 14'600u);
+        QCOMPARE(third.syllables.at(2).endTimeMs, 15'800u);
+
+        QVERIFY(lyrics->lines.at(3).syllables.isEmpty());
+
+        // the model hands qml the words grouped
+        LyricsModel model;
+        model.setLines(lyrics->lines);
+        const QVariantList words = model.data(model.index(0), LyricsModel::TimedWordsRole).toList();
+        QCOMPARE(words.size(), 2);
+        QCOMPARE(words.at(0).toList().size(), 2);
+
+        // line by line alone is not word by word
+        QVERIFY(!Lyrics::fromLrc(QStringLiteral("[00:01.00]one\n[00:02.00]two\n"))->wordSynchronized);
+    }
+
+    void neteaseYrcIsTimedWordByWord()
+    {
+        const auto lyrics = Lyrics::fromYrc(QStringLiteral(
+            "{\"t\":0,\"c\":[{\"tx\":\"制作人: \"}]}\n"
+            "[1000,1000](1000,1000,0) 作词 : Max Martin\n"
+            "[27360,1290](27360,240,0)I've (27600,90,0)been (27690,300,0)on\n"
+            "[33000,2000](33000,300,0)how(33300,100,0)to (33400,500,0)love(33900,30,0), (33930,500,0)愛\n"
+            "[23550,120](23550,120,0)Yeah\n"));
+        QVERIFY(lyrics);
+        QVERIFY(lyrics->wordSynchronized);
+        // the credit goes when the lyrics are tidied
+        QCOMPARE(lyrics->lines.size(), 4);
+        QVERIFY(Lyrics::isCredit(lyrics->lines.at(0).words, true));
+        QCOMPARE(lyrics->lines.at(1).words, QStringLiteral("Yeah"));
+        // a space netease left out comes back, none goes before a comma
+        QCOMPARE(lyrics->lines.at(3).words, QStringLiteral("how to love, 愛"));
+        const LyricLine &line = lyrics->lines.at(2);
+        QCOMPARE(line.words, QStringLiteral("I've been on"));
+        QCOMPARE(line.syllables.at(1).startTimeMs, 27'600u);
+        QCOMPARE(line.syllables.at(1).endTimeMs, 27'690u);
+        QVERIFY(!Lyrics::fromYrc(QString()));
+        QCOMPARE(OnlineLyrics::matchKey(QStringLiteral("Get Lucky (feat. Pharrell Williams) - Radio Edit")),
+                 QStringLiteral("getlucky"));
+    }
+
+    void creditsGoAndBreaksBecomeInterludes()
+    {
+        auto lyrics = Lyrics::fromYrc(QStringLiteral(
+            "[0,1000](0,1000,0)Writers ：Anna Adamis/Kanye West\n"
+            "[1000,1000](1000,1000,0)Samples ：HBA War\n"
+            "[2000,1000](2000,300,0)Gy(2300,100,0)ö(2400,300,0)ngyhaj(2700,100,0)ú (2800,300,0)l(3100,100,0)á(3200,100,0)ny（1969）—Omega\n"
+            "[9000,2000](9000,500,0)My (9500,500,0)mama\n"
+            "[20000,1000](20000,500,0)Listen: (20500,500,0)this\n"
+            "[21000,1000](21000,500,0)Produced by: (21500,500,0)someone\n"
+            "[22000,1000](22000,500,0)end\n"));
+        QVERIFY(lyrics);
+        lyrics->tidy();
+        QStringList shown;
+        for (const LyricLine &line : lyrics->lines) {
+            shown.append(line.interlude ? QStringLiteral("...") : line.words);
+        }
+        // the intro and the gap after "My mama" wait with dots
+        QCOMPARE(shown, (QStringList {QStringLiteral("..."), QStringLiteral("My mama"), QStringLiteral("..."),
+                                      QStringLiteral("Listen: this"), QStringLiteral("end")}));
+        QCOMPARE(lyrics->lines.at(0).endTimeMs, 9000u);
+        QCOMPARE(lyrics->lines.at(2).startTimeMs, 10'000u);
+        QCOMPARE(lyrics->lines.at(2).endTimeMs, 20'000u);
+        QCOMPARE(lyrics->lineIndex(15'000), 2);
+
+        // a line-timed .lrc's empty lines are breaks, a short one is not
+        auto lrc = Lyrics::fromLrc(QStringLiteral("[00:01.00]one\n[00:05.00]\n[00:06.00]\n[00:12.00]two\n"
+                                                  "[00:13.00]\n[00:13.50]three\n"));
+        lrc->tidy();
+        QCOMPARE(lrc->lines.size(), 4);
+        QVERIFY(lrc->lines.at(1).interlude);
+        QCOMPARE(lrc->lines.at(1).endTimeMs, 12'000u);
+        QCOMPARE(lrc->lines.at(3).words, QStringLiteral("three"));
+    }
+
+    void theLyricsFolderPrefersWordByWord()
+    {
+        QTemporaryDir directory;
+        const auto write = [&](const QString &name, const QByteArray &contents) {
+            QFile file(directory.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(contents);
+        };
+        write(QStringLiteral("Sade - Smooth Operator.lrc"), "[00:01.00]line\n");
+        QVERIFY(!Lyrics::inFolder(directory.path(), {}, QStringLiteral("Sade"), QStringLiteral("Smooth Operator"))
+                     ->wordSynchronized);
+        write(QStringLiteral("Sade - Smooth Operator (word).lrc"), "[00:01.00]<00:01.00>word <00:01.50>by\n");
+        const auto found = Lyrics::inFolder(directory.path(), {}, QStringLiteral("Sade"), QStringLiteral("Smooth Operator"));
+        QVERIFY(found);
+        QVERIFY(found->wordSynchronized);
+    }
+
+    void theLyricsFolderStandsInForSpotify()
+    {
+        QTemporaryDir directory;
+        const QString folder = directory.filePath(QStringLiteral("lyrics"));
+        Settings settings(directory.filePath(QStringLiteral("swift.conf")));
+        ErrorCenter errors {nullptr};
+        MemoryCredentialStore credentials;
+        QNetworkAccessManager network;
+        testing::FakeCore core;
+        SpotifySession session(&core, &credentials, &network, &errors);
+        PlaybackController player(&core, &session, &settings, &errors);
+
+        Song song;
+        song.name = QStringLiteral("T.N.T.");
+        song.artists = QStringLiteral("AC/DC, Bon Scott");
+        song.uri = QStringLiteral("spotify:track:abc123");
+        QCOMPARE(Lyrics::fileNameFor(song.artists, song.name), QStringLiteral("AC_DC, Bon Scott - T.N.T..lrc"));
+
+        QFile lrc(directory.filePath(QStringLiteral("picked.lrc")));
+        QVERIFY(lrc.open(QIODevice::WriteOnly));
+        lrc.write("[00:01.00]oi\n[00:02.00]oi\n[00:03.00]oi\n");
+        lrc.close();
+        QFile empty(directory.filePath(QStringLiteral("empty.lrc")));
+        QVERIFY(empty.open(QIODevice::WriteOnly));
+        empty.write("[ar:nobody]\n");
+        empty.close();
+
+        // no folder chosen, nowhere to copy to
+        QVERIFY(!player.addLyricsFile(song, QUrl::fromLocalFile(lrc.fileName())));
+        settings.setLyricsFolder(QUrl::fromLocalFile(folder).toString());
+        QCOMPARE(settings.lyricsFolder(), folder);
+        QVERIFY(!player.addLyricsFile(song, QUrl::fromLocalFile(empty.fileName())));
+        QVERIFY(player.addLyricsFile(song, QUrl::fromLocalFile(lrc.fileName())));
+
+        const auto found = Lyrics::inFolder(folder, QStringLiteral("abc123"), song.artists, song.name);
+        QVERIFY(found);
+        QCOMPARE(found->lines.size(), 3);
+        // named by hand, with the first artist alone and other punctuation
+        QVERIFY(QFile::rename(QDir(folder).filePath(Lyrics::fileNameFor(song.artists, song.name)),
+                              QDir(folder).filePath(QStringLiteral("acdc_tnt.LRC"))));
+        QVERIFY(Lyrics::inFolder(folder, {}, song.artists, song.name));
+        // another artist's song of the same name is not this one
+        QVERIFY(!Lyrics::inFolder(folder, {}, QStringLiteral("Someone Else"), song.name));
+    }
+
     void aFileOfOnesOwnPlaysFromDiskWithItsLyrics()
     {
         QTemporaryDir directory;
-        Settings settings(directory.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(directory.filePath(QStringLiteral("swift.conf")));
         ErrorCenter errors {nullptr};
         MemoryCredentialStore credentials;
         QNetworkAccessManager network;

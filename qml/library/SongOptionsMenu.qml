@@ -1,9 +1,10 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
-// SongOptionsContent: save, go to album or artist, queue, and add to
-// or remove from a playlist. one instance per window, opened at the pointer.
+// SongOptionsContent: save, lyrics of one's own, go to album or artist,
+// queue, and add to or remove from a playlist. one instance per window,
+// opened at the pointer.
 // a file of the person's own is nothing spotify knows: it queues, shows
 // where it is kept, and goes in playlists made on this computer.
 StyledMenu {
@@ -43,11 +44,18 @@ StyledMenu {
         onTriggered: UiState.editLocalTrackRequested(root.song)
     }
     StyledMenuItem {
-        visible: root.local
+        visible: root.local && !App.mobile
         height: visible ? implicitHeight : 0
         text: App.macOS ? qsTr("Show in Finder") : qsTr("Show in Folder")
         symbol: "folder_open"
         onTriggered: App.openUrl(root.song.uri.substring(0, root.song.uri.lastIndexOf("/")))
+    }
+    StyledMenuItem {
+        visible: !root.local
+        height: visible ? implicitHeight : 0
+        text: qsTr("Add Local .lrc File…")
+        symbol: "lyrics"
+        onTriggered: UiState.addLyricsFileRequested(root.song)
     }
     StyledMenuSeparator {
         visible: !root.local
@@ -77,6 +85,15 @@ StyledMenu {
         text: qsTr("Play Last")
         symbol: "playlist_add"
         onTriggered: Player.playLast(root.song)
+    }
+    StyledMenuItem {
+        objectName: "addToJamItem"
+        // into the jam's queue, which everyone in it hears
+        visible: Jam.active && Jam.canAdd(root.song)
+        height: visible ? implicitHeight : 0
+        text: qsTr("Add to Jam")
+        symbol: "groups"
+        onTriggered: Jam.addSong(root.song)
     }
 
     StyledMenu {

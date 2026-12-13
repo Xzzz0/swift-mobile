@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // the six-bar meter in the player bar and over the playing row, at the
 // display's rate like every visualizer

@@ -24,3 +24,8 @@ target/
 *.swp
 *.swo
 *~
+
+# the fonts cmake downloads for the apk, and the key it is signed with
+/android/assets/
+*.keystore
+/*.apk

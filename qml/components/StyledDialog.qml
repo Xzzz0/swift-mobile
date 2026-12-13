@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Templates as T
-import Swiftify
+import Swift
 
 // a material 3 dialog over a scrim: a headline, a line of text, anything else
 // the dialog needs, and its buttons right-aligned. Esc dismisses it.
@@ -25,7 +25,9 @@ T.Popup {
     }
 
     parent: T.Overlay.overlay
-    anchors.centerIn: parent
+    // in the middle of what a phone's keyboard leaves, or from the top of it
+    x: parent ? Math.round((parent.width - width) / 2) : 0
+    y: parent ? Math.max(UiState.safeTop, Math.round((parent.height - UiState.keyboardHeight - height) / 2)) : 0
     modal: true
     focus: true
     closePolicy: T.Popup.CloseOnEscape
@@ -98,9 +100,10 @@ T.Popup {
             spacing: 12
         }
 
-        Row {
+        // they wrap where a phone has no room for them in a row
+        Flow {
             id: buttonRow
-            anchors.right: parent.right
+            width: column.width
             topPadding: 8
             spacing: 8
             layoutDirection: Qt.RightToLeft

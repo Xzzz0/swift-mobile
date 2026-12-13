@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QDesktopServices>
+#include <QGuiApplication>
 #include <QEventLoop>
 #include <QLoggingCategory>
 #include <QProcess>
@@ -14,9 +15,9 @@
 
 #include <utility>
 
-namespace swiftify {
+namespace swift {
 
-Q_LOGGING_CATEGORY(lcSession, "swiftify.session")
+Q_LOGGING_CATEGORY(lcSession, "swift.session")
 
 namespace {
 SpotifySession *s_instance = nullptr;
@@ -85,6 +86,25 @@ SpotifySession *SpotifySession::create(QQmlEngine *, QJSEngine *)
 {
     QJSEngine::setObjectOwnership(s_instance, QJSEngine::CppOwnership);
     return s_instance;
+}
+
+void SpotifySession::attachJellyfin(JellyfinClient *jellyfin)
+{
+    m_jellyfin = jellyfin;
+    connect(jellyfin, &JellyfinClient::activeChanged, this, [this] {
+        ++m_sourceChanges;
+        emit connectedChanged();
+        emit libraryConnectedChanged();
+        emit sourceChanged();
+        emit libraryReplaced();
+    });
+    connect(jellyfin, &JellyfinClient::signedIn, this, &SpotifySession::libraryReplaced);
+    connect(jellyfin, &JellyfinClient::connectedChanged, this, [this] {
+        if (usesJellyfin()) {
+            emit connectedChanged();
+            emit libraryConnectedChanged();
+        }
+    });
 }
 
 void SpotifySession::reportError(const QString &message)
@@ -169,6 +189,19 @@ QCoro::Task<> SpotifySession::restore()
     const auto finished = qScopeGuard([this] { m_restoring = false; });
     std::optional<StoredCredentials> playback;
     std::optional<StoredCredentials> library;
+    if (m_jellyfin) {
+        co_await m_jellyfin->restore();
+        if (generation != m_generation) {
+            co_return;
+        }
+        // the window does not wait on spotify when jellyfin is what it shows
+        if (usesJellyfin()) {
+            setEvaluatingStoredLogin(false);
+            if (m_jellyfin->isConnected() && m_loadInitialLibrary) {
+                detach(m_loadInitialLibrary());
+            }
+        }
+    }
     try {
         playback = co_await m_credentials->load(CredentialStore::Account::Playback);
         library = co_await m_credentials->load(CredentialStore::Account::Library);
@@ -282,7 +315,9 @@ QCoro::Task<> SpotifySession::restoreLibrarySession(StoredCredentials credential
         setLibraryStatus(m_libraryNeedsUpgrade ? QStringLiteral("Reconnect for full access") : QStringLiteral("Connected"));
         setLibraryConnected(true, m_libraryNeedsUpgrade);
         m_errors->clear();
-        if (m_loadInitialLibrary) {
+        // the loader reads whichever library is in use, and jellyfin's has
+        // been asked for already
+        if (m_loadInitialLibrary && !usesJellyfin()) {
             co_await m_loadInitialLibrary();
         }
     } catch (const Cancelled &) {
@@ -365,6 +400,13 @@ QCoro::Task<> SpotifySession::completeLogin(QUrl callbackUrl)
 
     bool ok = false;
     try {
+#ifdef Q_OS_ANDROID
+        // the browser is still in front here, and battery saver gives apps behind it no network
+        while (QGuiApplication::applicationState() != Qt::ApplicationActive) {
+            co_await qCoro(qGuiApp, &QGuiApplication::applicationStateChanged);
+        }
+        throwIfStale(generation);
+#endif
         const OAuthToken token = co_await m_oauth.exchangeCallback(callbackUrl, clientId);
         throwIfStale(generation);
         m_errors->clear();
@@ -428,7 +470,7 @@ QCoro::Task<> SpotifySession::completeLibraryLogin(OAuthToken token, QString cli
     persist(CredentialStore::Account::Library);
     setLibraryStatus(QStringLiteral("Connected"));
     setLibraryConnected(true, false);
-    if (m_loadInitialLibrary) {
+    if (m_loadInitialLibrary && !usesJellyfin()) {
         co_await m_loadInitialLibrary();
     }
 }
@@ -787,8 +829,8 @@ SpotifyError SpotifySession::repairIfRevoked(const SpotifyError &error, LoginPur
     repairLogin(purpose);
     const bool repairing = m_repairing == purpose || m_repairQueue.contains(purpose);
     return {SpotifyError::Kind::LoginRevoked,
-            repairing ? QStringLiteral("Spotify signed Swiftify out. Signing in again…")
-                      : QStringLiteral("Spotify signed Swiftify out. Reconnect in Settings to continue.")};
+            repairing ? QStringLiteral("Spotify signed Swift out. Signing in again…")
+                      : QStringLiteral("Spotify signed Swift out. Reconnect in Settings to continue.")};
 }
 
 void SpotifySession::repairLogin(LoginPurpose purpose)
@@ -875,4 +917,4 @@ void SpotifySession::repairTimedOut()
     }
 }
 
-} // namespace swiftify
+} // namespace swift

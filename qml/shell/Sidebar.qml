@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import Swiftify
+import Swift
 
 // the navigation drawer (MusicSidebar): destinations, the two playlist groups
 // and the account. the list of every playlist is virtualized, so a library of
@@ -266,12 +266,17 @@ Item {
             color: Appearance.colors.primary
         }
 
+        function openMenu() {
+            root.menuPlaylist = item.playlist
+            playlistMenu.popupHere()
+        }
+        onPressAndHold: if (App.mobile) openMenu()
+
         TapHandler {
+            // a finger has no buttons, and would count as any of them
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             acceptedButtons: Qt.RightButton
-            onTapped: (point) => {
-                root.menuPlaylist = item.playlist
-                playlistMenu.popupHere()
-            }
+            onTapped: item.openMenu()
         }
     }
 

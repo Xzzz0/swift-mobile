@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Effects
-import Swiftify
+import Swift
 
 // Listen Now (MusicHomeView)
 Flickable {
@@ -11,6 +11,8 @@ Flickable {
     // pages run up under the top bar, which floats over them with no
     // background of its own; they start below it
     topMargin: Appearance.sizes.topBarHeight
+    // android tells the status bar's height only once the first page stands
+    onTopMarginChanged: if (contentY <= 0) contentY = -topMargin
 
     readonly property real margin: Appearance.sizes.pageMargin
     readonly property bool hasSpotlight: Player.hasSong || Library.recentlyPlayed.count > 0
@@ -58,7 +60,7 @@ Flickable {
             spacing: 6
 
             TitleText {
-                text: "Swiftify"
+                text: "Swift"
                 font.pixelSize: Appearance.fontSize.display
                 font.weight: Font.Bold
                 font.letterSpacing: -0.8
@@ -127,8 +129,15 @@ Flickable {
             border.color: Qt.rgba(1, 1, 1, 0.09)
 
             TapHandler {
+                // a finger has no buttons, and would count as any of them
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 acceptedButtons: Qt.RightButton
                 onTapped: SongMenus.open(root.spotlightSong, false)
+            }
+
+            TapHandler {
+                enabled: App.mobile
+                onLongPressed: SongMenus.open(root.spotlightSong, false)
             }
 
             // the cover, blurred, poured behind the card, as end4's media
@@ -393,7 +402,8 @@ Flickable {
             onScreen: root.reaches(column.y + y, height, 0)
             nearScreen: root.reaches(column.y + y, height, root.height / 2)
             Reveal.shown: Library.recentlyPlayed.count > 0
-            title: qsTr("Recently Played")
+            // jellyfin fills the row up with what was added last (JellyfinApi::recentlyPlayed)
+            title: Jellyfin.active ? qsTr("Recently Played and Added") : qsTr("Recently Played")
             symbol: "history"
             iconShape: "clamShell"
             model: Library.recentlyPlayed

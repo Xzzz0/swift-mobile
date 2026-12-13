@@ -12,7 +12,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace swiftify {
+namespace swift {
 
 namespace {
 
@@ -57,6 +57,9 @@ PlayerStyle::PlayerStyle(PlaybackController *player, Theme *theme, ArtworkCache 
         m_from = m_to;
         step(1.0);
     });
+    // a song restored from the last run is there before this is, with no
+    // change to tell of it: its cover's colours are taken up now
+    artworkChanged();
 }
 
 PlayerStyle::~PlayerStyle()
@@ -198,4 +201,4 @@ void PlayerStyle::step(qreal progress)
     emit paletteChanged();
 }
 
-} // namespace swiftify
+} // namespace swift

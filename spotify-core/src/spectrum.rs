@@ -70,7 +70,7 @@ impl SharedSpectrum {
         let worker_enabled = Arc::clone(&enabled);
         let worker_generation = Arc::clone(&generation);
         thread::Builder::new()
-            .name("swiftify-spectrum".to_owned())
+            .name("swift-spectrum".to_owned())
             .spawn(move || {
                 let mut analyzer = SpectrumAnalyzer::new();
                 let mut analyzer_generation = 0;
@@ -206,6 +206,35 @@ impl OutputHealth {
     }
 }
 
+/// how much of what the decoder has handed over the device has yet to play.
+/// librespot reports the position of the packet it has just decoded, so this
+/// is how far that position runs ahead of what is heard.
+#[derive(Clone, Default)]
+pub(crate) struct OutputLead {
+    samples: Arc<AtomicU64>,
+    rate: Arc<AtomicU64>,
+}
+
+impl OutputLead {
+    /// in milliseconds of playing time
+    pub(crate) fn ms(&self) -> u32 {
+        let rate = self.rate.load(Ordering::Relaxed);
+        if rate == 0 {
+            return 0;
+        }
+        let frames = self.samples.load(Ordering::Relaxed) / u64::from(NUM_CHANNELS);
+        (frames * 1_000 / rate).min(u64::from(u32::MAX)) as u32
+    }
+
+    fn set_samples(&self, samples: usize) {
+        self.samples.store(samples as u64, Ordering::Relaxed);
+    }
+
+    fn set_rate(&self, rate: u32) {
+        self.rate.store(u64::from(rate), Ordering::Relaxed);
+    }
+}
+
 /// a live connection to the default output device. held as an option so a
 /// device that cannot be opened is an error the player can report, rather than
 /// a panic on the thread librespot builds its sink on.
@@ -228,11 +257,14 @@ struct Output {
 #[derive(Default)]
 pub(crate) struct PlayQueue {
     state: Mutex<QueueState>,
+    lead: OutputLead,
 }
 
 #[derive(Default)]
 struct QueueState {
     chunks: VecDeque<PlayedChunk>,
+    /// the samples in `chunks` still to be played
+    queued: usize,
     /// the analysis window being filled, carried from chunk to chunk as the
     /// device plays them
     window: AnalysisWindow,
@@ -257,12 +289,18 @@ impl PlayQueue {
     /// kept) to fill again
     fn push(&self, chunk: PlayedChunk, spent: &mut Vec<PlayedChunk>) {
         let mut state = self.state();
+        state.queued += chunk.left();
+        self.lead.set_samples(state.queued);
         state.chunks.push_back(chunk);
         std::mem::swap(&mut state.spent, spent);
     }
 
     fn clear(&self) {
-        let chunks = std::mem::take(&mut self.state().chunks);
+        let mut state = self.state();
+        let chunks = std::mem::take(&mut state.chunks);
+        state.queued = 0;
+        self.lead.set_samples(0);
+        drop(state);
         drop(chunks);
     }
 
@@ -274,6 +312,7 @@ impl PlayQueue {
             let mut state = self.state();
             let QueueState {
                 chunks,
+                queued,
                 window,
                 spent,
             } = &mut *state;
@@ -288,6 +327,8 @@ impl PlayQueue {
                     spent.push(played);
                 }
             }
+            *queued = queued.saturating_sub(written);
+            self.lead.set_samples(*queued);
         }
         out[written..].fill(0.0);
     }
@@ -314,6 +355,14 @@ impl PlayedChunk {
                 count
             }
             Self::Analyzed(source) => source.fill(out, window),
+        }
+    }
+
+    /// the samples of it still to be played
+    fn left(&self) -> usize {
+        match self {
+            Self::Plain { samples, position } => samples.len() - *position,
+            Self::Analyzed(source) => source.played.len() - source.position,
         }
     }
 
@@ -409,6 +458,7 @@ pub(crate) struct SpectrumSink {
     output_volume: Box<dyn VolumeGetter + Send>,
     dsp: DspProcessor,
     health: OutputHealth,
+    lead: OutputLead,
     converter: Option<RateConverter>,
     /// chunks the device has played, freed here on the writing thread
     spent: Vec<PlayedChunk>,
@@ -420,6 +470,7 @@ impl SpectrumSink {
         output_volume: Box<dyn VolumeGetter + Send>,
         dsp: SharedDsp,
         health: OutputHealth,
+        lead: OutputLead,
     ) -> Self {
         Self {
             output: None,
@@ -427,6 +478,7 @@ impl SpectrumSink {
             output_volume,
             dsp: DspProcessor::new(dsp),
             health,
+            lead,
             converter: None,
             spent: Vec::with_capacity(Self::QUEUE_HIGH_WATER * 2),
         }
@@ -454,7 +506,10 @@ impl SpectrumSink {
             return Ok(());
         }
 
-        let queue = Arc::new(PlayQueue::default());
+        let queue = Arc::new(PlayQueue {
+            lead: self.lead.clone(),
+            ..PlayQueue::default()
+        });
         let filled = Arc::clone(&queue);
         let Some((stream, rate)) = open_stereo_stream(move |out| filled.fill(out)) else {
             self.health.mark_stalled();
@@ -462,6 +517,9 @@ impl SpectrumSink {
                 "no audio output device is available".to_owned(),
             ));
         };
+        // what a stream gone dead still held will never play
+        self.lead.set_samples(0);
+        self.lead.set_rate(rate);
         self.output = Some(Output {
             queue,
             stream,
@@ -1102,8 +1160,8 @@ fn logarithmic_band_ranges() -> [BandRange; BAND_COUNT] {
 mod tests {
     use super::{
         ANALYSIS_SAMPLE_COUNT, AnalyzedSource, BAND_COUNT, BASS_FFT_SIZE, FftResolution, HOP_SIZE,
-        MAIN_FFT_SIZE, NUM_CHANNELS, Ordering, PlayQueue, PlayedChunk, RateConverter, SAMPLE_RATE,
-        SharedSpectrum, SpectrumAnalyzer, SpectrumSink,
+        MAIN_FFT_SIZE, NUM_CHANNELS, Ordering, OutputLead, PlayQueue, PlayedChunk, RateConverter,
+        SAMPLE_RATE, SharedSpectrum, SpectrumAnalyzer, SpectrumSink,
     };
 
     fn band_for_frequency(analyzer: &SpectrumAnalyzer, frequency: f32) -> usize {
@@ -1119,6 +1177,36 @@ mod tests {
                 (range.lower_bin..=range.upper_bin).contains(&bin)
             })
             .expect("frequency should be covered by the visualizer")
+    }
+
+    #[test]
+    fn the_lead_is_what_the_device_has_yet_to_play() {
+        let lead = OutputLead::default();
+        lead.set_rate(48_000);
+        let queue = PlayQueue {
+            lead: lead.clone(),
+            ..PlayQueue::default()
+        };
+        let chunk = |frames: usize| PlayedChunk::Plain {
+            samples: vec![0.0; frames * NUM_CHANNELS as usize],
+            position: 0,
+        };
+        let mut spent = Vec::new();
+        queue.push(chunk(4_800), &mut spent);
+        queue.push(chunk(4_800), &mut spent);
+        assert_eq!(lead.ms(), 200);
+
+        // part of the first chunk played
+        queue.fill(&mut vec![0.0; 2_400 * NUM_CHANNELS as usize]);
+        assert_eq!(lead.ms(), 150);
+
+        // asking for more than is left leaves none, and no underflow
+        queue.fill(&mut vec![0.0; 20_000 * NUM_CHANNELS as usize]);
+        assert_eq!(lead.ms(), 0);
+
+        queue.push(chunk(4_800), &mut spent);
+        queue.clear();
+        assert_eq!(lead.ms(), 0);
     }
 
     #[test]

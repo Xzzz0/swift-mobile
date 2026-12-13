@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // a titled group of settings on a tonal card, as end4's settings app lays
 // them out.
@@ -20,10 +20,22 @@ Column {
     }
     default property alias content: rows.data
 
+    /// a phone's page that is one group has its name at the top already
+    property bool titled: true
+
     width: parent ? parent.width : 0
     spacing: 8
 
+    StyledText {
+        visible: App.mobile && root.titled
+        leftPadding: 16
+        text: root.title
+        font.pixelSize: Appearance.fontSize.small
+        font.weight: Font.DemiBold
+        color: Appearance.colors.primary
+    }
     Row {
+        visible: !App.mobile
         spacing: 10
         leftPadding: 2
 
@@ -50,7 +62,7 @@ Column {
     Rectangle {
         width: parent.width
         implicitHeight: rows.implicitHeight + 16
-        radius: Appearance.rounding.normal
+        radius: App.mobile ? Appearance.rounding.large : Appearance.rounding.normal
         color: Appearance.colors.layer1
 
         Column {

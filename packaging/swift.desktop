@@ -1,21 +1,21 @@
 [Desktop Entry]
 Type=Application
-Name=Swiftify
+Name=Swift
 GenericName=Music Player
 Comment=Play your Spotify library
-Exec=swiftify
-Icon=swiftify
+Exec=swift
+Icon=swift
 Terminal=false
 Categories=AudioVideo;Audio;Player;
 Keywords=spotify;music;player;lyrics;
-StartupWMClass=swiftify
+StartupWMClass=swift
 SingleMainWindow=true
 Actions=Immersive;PlayPause;
 
 [Desktop Action Immersive]
 Name=Open Immersive Player
-Exec=swiftify --immersive
+Exec=swift --immersive
 
 [Desktop Action PlayPause]
 Name=Play or Pause
-Exec=swiftify --play-pause
+Exec=swift --play-pause

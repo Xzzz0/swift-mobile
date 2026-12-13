@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import Swiftify
+import Swift
 
 // a collection page: a header, then its songs as list rows, with room for a
 // loading or empty state in between.
@@ -85,7 +85,8 @@ ListView {
     delegate: SongRow {
         id: row
 
-        x: root.margin
+        // the list of qt 6.12 puts its rows back at 0, whatever their x
+        transform: Translate { x: root.margin }
         width: root.width - 2 * root.margin
         songs: root.songs
         allowsPlaylistRemoval: root.allowsPlaylistRemoval
@@ -94,6 +95,8 @@ ListView {
         DragHandler {
             id: drag
             enabled: root.reorderable
+            // a finger scrolls the list
+            acceptedDevices: App.mobile ? PointerDevice.Mouse : PointerDevice.AllDevices
             target: null
             yAxis.enabled: true
             xAxis.enabled: false

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDateTime>
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QObject>
@@ -11,7 +12,7 @@
 class QQmlEngine;
 class QJSEngine;
 
-namespace swiftify {
+namespace swift {
 
 class PlaybackController;
 class Settings;
@@ -34,6 +35,10 @@ class DiscordPresence : public QObject {
     QML_SINGLETON
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged FINAL)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged FINAL)
+    /// the presence is hidden for a while, the connection kept
+    Q_PROPERTY(bool hidden READ isHidden NOTIFY hiddenChanged FINAL)
+    /// when it shows again; invalid while hidden until shown by hand
+    Q_PROPERTY(QDateTime hiddenUntil READ hiddenUntil NOTIFY hiddenChanged FINAL)
 public:
     DiscordPresence(PlaybackController *player, Settings *settings, QObject *parent = nullptr,
                     std::function<QStringList()> socketLocator = {});
@@ -41,10 +46,18 @@ public:
     static DiscordPresence *create(QQmlEngine *, QJSEngine *);
     bool connected() const { return m_ready; }
     QString status() const;
+    bool isHidden() const { return m_hidden; }
+    QDateTime hiddenUntil() const { return m_hiddenUntil; }
+
+    /// hides the presence for so many minutes, or until show() when 0. not
+    /// kept: a restart shows it again
+    Q_INVOKABLE void hideFor(int minutes);
+    Q_INVOKABLE void show();
 
 signals:
     void connectedChanged();
     void statusChanged();
+    void hiddenChanged();
 
 private:
     void configure();
@@ -68,6 +81,9 @@ private:
     QTimer m_retry;
     QTimer m_deadline;
     QTimer m_update;
+    QTimer m_unhide;
+    bool m_hidden = false;
+    QDateTime m_hiddenUntil;
     QStringList m_endpoints;
     qsizetype m_endpoint = 0;
     QByteArray m_buffer;
@@ -78,4 +94,4 @@ private:
     qint64 m_lastUpdate = 0;
 };
 
-} // namespace swiftify
+} // namespace swift

@@ -30,9 +30,9 @@
 #include <utility>
 #include <vector>
 
-using namespace swiftify;
+using namespace swift;
 using namespace Qt::StringLiterals;
-using swiftify::testing::ViewRig;
+using swift::testing::ViewRig;
 
 namespace {
 
@@ -179,7 +179,7 @@ QString typeName(const QObject *object)
 bool isOwnComponent(const QObject *object)
 {
     const QString name = QString::fromLatin1(object->metaObject()->className());
-    return name.contains(QLatin1StringView("_QMLTYPE_")) || name.startsWith(QLatin1StringView("swiftify::"));
+    return name.contains(QLatin1StringView("_QMLTYPE_")) || name.startsWith(QLatin1StringView("swift::"));
 }
 
 /// what draws: every item with contents, shown and inside the window, by
@@ -201,7 +201,7 @@ void countItems(QQuickItem *item, const QString &owner, const QRectF &window, st
 
 const char *kShell = R"(
 import QtQuick
-import Swiftify
+import Swift
 
 Item {
     id: root
@@ -649,8 +649,8 @@ private slots:
         // is to find out what else it might be called
         QGuiApplication::setFont(QFont(QStringLiteral(".AppleSystemUIFont"), 13));
 #endif
-        swiftify::fonts::loadIconFont();
-        swiftify::fonts::loadInterfaceFont();
+        swift::fonts::loadIconFont();
+        swift::fonts::loadInterfaceFont();
         qputenv("QT_QUICK_BACKEND", "rhi");
 #ifdef __APPLE__
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Metal);

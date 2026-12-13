@@ -29,19 +29,24 @@
 #include <QSystemTrayIcon>
 #endif
 
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#include <QtCore/private/qandroidextras_p.h>
+#endif
+
 #ifdef Q_OS_MACOS
 #include <malloc/malloc.h>
 #elif defined(__GLIBC__)
 #include <malloc.h>
 #endif
 
-#if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+#if defined(SWIFT_HAS_DBUS) && defined(Q_OS_LINUX)
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusServiceWatcher>
 #endif
 
-namespace swiftify {
+namespace swift {
 
 namespace {
 AppController *s_instance = nullptr;
@@ -66,7 +71,7 @@ AppController::AppController(QObject *parent)
 #ifdef Q_OS_WIN
     m_trayAvailable = QSystemTrayIcon::isSystemTrayAvailable();
 #endif
-#if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+#if defined(SWIFT_HAS_DBUS) && defined(Q_OS_LINUX)
     // qt's tray icon on linux is a StatusNotifierItem, which needs a watcher
     // to register with; without one it has nowhere to appear
     const QString watcher = QStringLiteral("org.kde.StatusNotifierWatcher");
@@ -199,12 +204,12 @@ void AppController::releaseMemory()
 
 QString AppController::version() const
 {
-    return QStringLiteral(SWIFTIFY_VERSION);
+    return QStringLiteral(SWIFT_VERSION);
 }
 
 bool AppController::hasDesktopIntegration() const
 {
-#ifdef SWIFTIFY_DESKTOP_INTEGRATION
+#ifdef SWIFT_DESKTOP_INTEGRATION
     return true;
 #else
     return false;
@@ -306,7 +311,7 @@ QString typeName(const QObject *object)
 bool isOwnComponent(const QObject *object)
 {
     const QString name = QString::fromLatin1(object->metaObject()->className());
-    return name.contains(QLatin1StringView("_QMLTYPE_")) || name.startsWith(QLatin1StringView("swiftify::"));
+    return name.contains(QLatin1StringView("_QMLTYPE_")) || name.startsWith(QLatin1StringView("swift::"));
 }
 
 void census(QQuickItem *item, const QString &owner, const QRectF &window, QMap<QString, int> &drawn)
@@ -410,4 +415,35 @@ void AppController::openUrl(const QString &url) const
     QDesktopServices::openUrl(QUrl(url));
 }
 
-} // namespace swiftify
+void AppController::moveToBackground() const
+{
+#ifdef Q_OS_ANDROID
+    QJniObject::callStaticMethod<void>("dev/quentino/swift/PlaybackService", "moveToBack", "(Landroid/app/Activity;)V",
+                                       QNativeInterface::QAndroidApplication::context().object());
+#endif
+}
+
+void AppController::setDarkSystemBars([[maybe_unused]] bool dark) const
+{
+#ifdef Q_OS_ANDROID
+    QJniObject::callStaticMethod<void>("dev/quentino/swift/PlaybackService", "setDarkSystemBars",
+                                       "(Landroid/app/Activity;Z)V",
+                                       QNativeInterface::QAndroidApplication::context().object(), jboolean(dark));
+#endif
+}
+
+void AppController::requestMusicAccess()
+{
+#ifdef Q_OS_ANDROID
+    const QString permission = QNativeInterface::QAndroidApplication::sdkVersion() >= 33
+        ? QStringLiteral("android.permission.READ_MEDIA_AUDIO")
+        : QStringLiteral("android.permission.READ_EXTERNAL_STORAGE");
+    QtAndroidPrivate::requestPermission(permission).then(this, [this](QtAndroidPrivate::PermissionResult result) {
+        emit musicAccessAnswered(result == QtAndroidPrivate::Authorized);
+    });
+#else
+    emit musicAccessAnswered(true);
+#endif
+}
+
+} // namespace swift

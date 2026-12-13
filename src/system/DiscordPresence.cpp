@@ -18,8 +18,8 @@
 #include <unistd.h>
 #endif
 
-namespace swiftify {
-Q_LOGGING_CATEGORY(lcDiscord, "swiftify.discord", QtInfoMsg)
+namespace swift {
+Q_LOGGING_CATEGORY(lcDiscord, "swift.discord", QtInfoMsg)
 namespace {
 DiscordPresence *s_instance = nullptr;
 
@@ -71,7 +71,7 @@ QByteArray discord::frame(quint32 opcode, const QByteArray &payload)
 QStringList discord::socketCandidates(const QStringList &roots)
 {
     // Apply sandbox layouts to every root, not only XDG_RUNTIME_DIR: Discord
-    // and wrappers may choose different runtime/TMP variables than Swiftify.
+    // and wrappers may choose different runtime/TMP variables than Swift.
     static const QStringList suffixes {QString(),
         QStringLiteral("app/com.discordapp.Discord"),
         QStringLiteral("app/com.discordapp.DiscordCanary"),
@@ -131,6 +131,8 @@ DiscordPresence::DiscordPresence(PlaybackController *player, Settings *settings,
         fail(Failure::TimedOut);
     });
     connect(&m_update, &QTimer::timeout, this, &DiscordPresence::update);
+    m_unhide.setSingleShot(true);
+    connect(&m_unhide, &QTimer::timeout, this, &DiscordPresence::show);
     connect(&m_socket, &QLocalSocket::connected, this, [this] {
         send(0, QJsonDocument(QJsonObject {{QStringLiteral("v"), 1},
             {QStringLiteral("client_id"), m_settings->discordApplicationId()}}).toJson(QJsonDocument::Compact));
@@ -182,6 +184,7 @@ QString DiscordPresence::status() const
 {
     if (!m_settings->discordEnabled()) return tr("Listening activity is private. Enable to share track, artist and progress with Discord.");
     if (m_settings->discordApplicationId().isEmpty()) return tr("Enter your Discord Application ID to connect.");
+    if (m_ready && m_hidden) return tr("Connected to Discord, your activity is hidden for now");
     if (m_ready) return tr("Connected to Discord");
     switch (m_failure) {
     case Failure::Unavailable: return tr("No reachable Discord IPC socket. Start Discord and enable its RPC integration.");
@@ -193,6 +196,32 @@ QString DiscordPresence::status() const
     case Failure::None: return tr("Waiting for the Discord desktop app…");
     }
     return {};
+}
+
+void DiscordPresence::hideFor(int minutes)
+{
+    m_unhide.stop();
+    m_hiddenUntil = {};
+    if (minutes > 0) {
+        m_hiddenUntil = QDateTime::currentDateTime().addSecs(qint64(minutes) * 60);
+        m_unhide.start(std::chrono::minutes(minutes));
+    }
+    m_hidden = true;
+    m_update.stop();
+    clear();
+    emit hiddenChanged();
+    emit statusChanged();
+}
+
+void DiscordPresence::show()
+{
+    m_unhide.stop();
+    if (!m_hidden) return;
+    m_hidden = false;
+    m_hiddenUntil = {};
+    emit hiddenChanged();
+    emit statusChanged();
+    update();
 }
 
 void DiscordPresence::fail(Failure failure, int code)
@@ -318,13 +347,13 @@ void DiscordPresence::clear()
 void DiscordPresence::update()
 {
     if (!m_ready) return;
-    if (!m_player->hasSong() || m_player->isLoading()) { clear(); return; }
+    if (m_hidden || !m_player->hasSong() || m_player->isLoading()) { clear(); return; }
     const Song song = m_player->currentSong();
     if (song.uri == QLatin1StringView(PlaybackController::kLoadingTestUri)) { clear(); return; }
     const QString title = fitText(song.name);
     const bool playing = m_player->isPlaying();
     QJsonObject activity {{QStringLiteral("type"), 2},
-                          {QStringLiteral("name"), QStringLiteral("Swiftify")},
+                          {QStringLiteral("name"), QStringLiteral("Swift")},
                           {QStringLiteral("details"), title.isEmpty() ? QStringLiteral("Listening to music") : title},
                           {QStringLiteral("instance"), false}};
     const QString state = fitText(playing ? song.artists
@@ -362,4 +391,4 @@ void DiscordPresence::update()
     m_published = true;
 }
 
-} // namespace swiftify
+} // namespace swift

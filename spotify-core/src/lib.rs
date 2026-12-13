@@ -25,6 +25,7 @@ use serde::Serialize;
 use tokio::{sync::watch, time::timeout};
 
 mod artist;
+mod connect_device;
 mod dsp;
 mod file_playback;
 pub mod live_input;
@@ -35,7 +36,7 @@ mod spectrum;
 
 use dsp::{EQ_BAND_COUNT, SharedDsp};
 use rodio::Source;
-use spectrum::{OutputHealth, SharedSpectrum, SpectrumSink};
+use spectrum::{OutputHealth, OutputLead, SharedSpectrum, SpectrumSink};
 
 /// the output files play through. replaceable, not a oncelock: ios stops the audio unit behind
 /// this stream whenever another app interrupts us, and a stopped unit never restarts
@@ -95,6 +96,8 @@ struct SpotifyState {
     local_sink: Option<Arc<output::LocalOutput>>,
     /// a live buffer playing through the file output, and what stops it
     live: Option<(Arc<live_input::LiveBuffer>, Arc<AtomicBool>)>,
+    /// swift as a spotify connect device, once it has signed in
+    connect: Option<connect_device::ConnectDevice>,
 }
 
 impl Default for SpotifyState {
@@ -110,6 +113,7 @@ impl Default for SpotifyState {
             local_playback: None,
             local_sink: None,
             live: None,
+            connect: None,
         }
     }
 }
@@ -146,6 +150,8 @@ struct PlaybackTimeline {
     is_playing: bool,
     end_of_track: bool,
     observed_at: Option<Instant>,
+    /// the recording's seconds a second of playing covers; 0 until told
+    tempo: f32,
 }
 
 impl PlaybackTimeline {
@@ -173,11 +179,36 @@ impl PlaybackTimeline {
         self.observed_at = Some(Instant::now());
     }
 
+    fn speed(&self) -> f32 {
+        if self.tempo > 0.0 { self.tempo } else { 1.0 }
+    }
+
+    /// a position librespot has only decoded so far: the audio still queued
+    /// ahead of it, `queued_ms` of playing time, is what is being heard.
+    fn observe_decoded(&mut self, position_ms: u32, queued_ms: u32, tempo: f32) {
+        self.tempo = tempo;
+        let ahead_ms = (queued_ms as f32 * self.speed()) as u32;
+        self.observe_position(position_ms.saturating_sub(ahead_ms), Some(true));
+        if ahead_ms > position_ms {
+            // the end of the last track is still playing
+            self.hold(((ahead_ms - position_ms) as f32 / self.speed()) as u32);
+        }
+    }
+
+    /// the position stays put this long: the audio ahead of it plays first.
+    fn hold(&mut self, ms: u32) {
+        self.observed_at = self
+            .observed_at
+            .and_then(|observed_at| observed_at.checked_add(Duration::from_millis(ms.into())));
+    }
+
     fn current_position_ms(&self) -> u32 {
         let elapsed_ms = if self.is_playing {
             self.observed_at
                 .map(|observed_at| {
-                    observed_at.elapsed().min(Self::STALL_TIMEOUT).as_millis() as u32
+                    // an observation held into the future has no time elapsed
+                    let elapsed = observed_at.elapsed().min(Self::STALL_TIMEOUT).as_millis();
+                    (elapsed as f32 * self.speed()) as u32
                 })
                 .unwrap_or(0)
         } else {
@@ -194,7 +225,7 @@ impl PlaybackTimeline {
 }
 
 /// what a play request that a newer one replaced ends with
-/// (SWIFTIFY_CORE_SUPERSEDED in the c header). never shown: the front end has
+/// (SWIFT_CORE_SUPERSEDED in the c header). never shown: the front end has
 /// withdrawn it already, or asks again for the song it still wants.
 pub const SUPERSEDED: &str = "the request was replaced by a newer one";
 
@@ -217,6 +248,15 @@ pub struct SpotifyCore {
     local_playback_active: Arc<AtomicBool>,
     /// shared with every sink this core builds, streaming and files alike.
     output_health: OutputHealth,
+    connect_enabled: AtomicBool,
+    /// bumped by signing out, which ends whatever the last device left running
+    connect_epoch: AtomicU64,
+    connect_running: AtomicBool,
+    /// a phone started what plays here, and decides what comes next
+    connect_in_charge: AtomicBool,
+    remote_listener: Mutex<Option<connect_device::RemoteListener>>,
+    /// when the app's own slider last moved while a phone was in charge
+    app_volume_moved_at: Mutex<Option<Instant>>,
 }
 
 impl Default for SpotifyCore {
@@ -225,9 +265,25 @@ impl Default for SpotifyCore {
     }
 }
 
+/// why a song would not load, as far as spotify says
+fn load_failure() -> &'static str {
+    if librespot::core::audio_key::KEY_REFUSED.load(Ordering::Acquire) {
+        "Spotify gives this account no keys to play songs with. Log out and connect another account."
+    } else {
+        "Spotify could not load this track."
+    }
+}
+
 impl SpotifyCore {
     pub fn new() -> Self {
+        #[cfg(not(target_os = "android"))]
         let _ = env_logger::try_init();
+        #[cfg(target_os = "android")]
+        android_logger::init_once(
+            android_logger::Config::default()
+                .with_tag("swift-core")
+                .with_max_level(log::LevelFilter::Warn),
+        );
 
         Self {
             state: Mutex::new(SpotifyState::default()),
@@ -238,6 +294,12 @@ impl SpotifyCore {
             timeline: Arc::new(Mutex::new(PlaybackTimeline::default())),
             local_playback_active: Arc::new(AtomicBool::new(false)),
             output_health: OutputHealth::new(),
+            connect_enabled: AtomicBool::new(false),
+            connect_epoch: AtomicU64::new(0),
+            connect_running: AtomicBool::new(false),
+            connect_in_charge: AtomicBool::new(false),
+            remote_listener: Mutex::new(None),
+            app_volume_moved_at: Mutex::new(None),
         }
     }
 
@@ -262,14 +324,19 @@ impl SpotifyCore {
         let spectrum = self.spectrum.clone();
         let dsp = self.dsp.clone();
         let health = self.output_health.clone();
+        let lead = OutputLead::default();
+        let sink_lead = lead.clone();
+        let sink_dsp = dsp.clone();
         let player = Player::new(config, session.clone(), Box::new(volume), move || {
-            Box::new(SpectrumSink::new(spectrum, output_volume, dsp, health))
+            Box::new(SpectrumSink::new(spectrum, output_volume, sink_dsp, health, sink_lead))
         });
         tokio::spawn(monitor_player_events(
             player.get_player_event_channel(),
             Arc::clone(&self.timeline),
             Arc::clone(&self.local_playback_active),
             Arc::clone(&active),
+            lead,
+            dsp,
         ));
         PlayerSlot {
             player,
@@ -388,6 +455,7 @@ impl SpotifyCore {
     }
 
     pub fn disconnect(&self) {
+        self.stop_connect_device();
         self.begin_playback_request();
         self.clear_local_playback();
         let players = self.lock_state().ok().map(|mut state| {
@@ -457,7 +525,7 @@ impl SpotifyCore {
 
     /// whether the audio device has stopped taking what we hand it.
     pub fn audio_output_stalled(&self) -> bool {
-        if self.output_health.is_stalled() {
+        if self.output_health.is_stalled() || output::was_lost() {
             return true;
         }
         // file playback has its own clock, driven by what the device
@@ -477,6 +545,7 @@ impl SpotifyCore {
         // whatever was loading belongs to the output being thrown away
         self.begin_playback_request();
         self.output_health.clear();
+        output::clear_lost();
         self.clear_local_playback();
         stop_cached_local_sink();
         self.lock_state()?.local_sink = None;
@@ -564,6 +633,7 @@ impl SpotifyCore {
             if !self.is_latest_request(ticket) {
                 return Err(SUPERSEDED.to_owned());
             }
+            self.release_connect();
             self.clear_local_playback();
             // the shared sink may hold a track from before a reset, which this
             // core does not know of and would leave playing under the stream
@@ -597,7 +667,7 @@ impl SpotifyCore {
                 PlayerEvent::Playing { track_id, .. } if track_id == uri => return Ok(()),
                 PlayerEvent::Unavailable { track_id, .. } if track_id == uri => {
                     // previous error was incredibly misleading, so i changed it to a generic error
-                    return Err("Spotify could not load this track.".to_owned());
+                    return Err(load_failure().to_owned());
                 }
                 PlayerEvent::Stopped { track_id, .. } if track_id == uri => {
                     return Err("the Spotify track stopped before playback began".to_owned());
@@ -649,6 +719,7 @@ impl SpotifyCore {
             if !self.is_latest_request(ticket) {
                 return Err(SUPERSEDED.to_owned());
             }
+            self.release_connect();
             self.clear_local_playback();
             incoming.set_gain(0.0);
             incoming.player.load(uri.clone(), true, 0);
@@ -698,7 +769,7 @@ impl SpotifyCore {
                     incoming.set_gain(0.0);
                     incoming.player.stop();
                     // previous error was incredibly misleading, so i changed it to a generic error
-                    return Err("Spotify could not load this track.".to_owned());
+                    return Err(load_failure().to_owned());
                 }
                 PlayerEvent::Stopped { track_id, .. } if track_id == uri => {
                     incoming.set_gain(0.0);
@@ -748,6 +819,9 @@ impl SpotifyCore {
     }
 
     pub fn play(&self) -> Result<(), String> {
+        if let Some(result) = self.connect_command(|spirc| spirc.play()) {
+            return result;
+        }
         if self.local_active()? {
             let sink = self.resolve_live_sink()?;
             if let Ok(mut timeline) = self.timeline.lock() {
@@ -765,6 +839,9 @@ impl SpotifyCore {
     /// behind a file, or the other way round, must not start up
     /// and play over it
     pub fn pause(&self) -> Result<(), String> {
+        if let Some(result) = self.connect_command(|spirc| spirc.pause()) {
+            return result;
+        }
         let local = self.local_active()?;
         let (active, standby, sink) = {
             let state = self.lock_state()?;
@@ -790,6 +867,9 @@ impl SpotifyCore {
     }
 
     pub fn seek(&self, position_ms: u32) -> Result<(), String> {
+        if let Some(result) = self.connect_command(|spirc| spirc.set_position_ms(position_ms)) {
+            return result;
+        }
         if self.local_active()? {
             return self.local_seek(position_ms);
         }
@@ -826,10 +906,13 @@ impl SpotifyCore {
     }
 
     pub fn take_end_of_track(&self) -> bool {
-        self.timeline
+        let ended = self
+            .timeline
             .lock()
             .map(|mut timeline| std::mem::take(&mut timeline.end_of_track))
-            .unwrap_or(false)
+            .unwrap_or(false);
+        // what comes next is up to the phone's queue
+        ended && !self.connect_in_charge()
     }
 
     pub fn is_playing_local(&self) -> bool {
@@ -989,6 +1072,7 @@ impl SpotifyCore {
         if !self.is_latest_request(ticket) {
             return Err(SUPERSEDED.to_owned());
         }
+        self.release_connect();
         self.clear_local_playback();
         // stopped, not paused: a stream still loading would otherwise be
         // kept, and start when it arrives, over this track
@@ -1067,6 +1151,7 @@ impl SpotifyCore {
         if let Some(sink) = &state.local_sink {
             sink.set_volume(volume);
         }
+        self.apply_connect_volume(&state, volume);
         Ok(())
     }
 
@@ -1085,6 +1170,70 @@ impl SpotifyCore {
 
         serde_json::to_string(&payload)
             .map_err(|error| format!("failed to encode Spotify lyrics: {error}"))
+    }
+
+    /// songs by their uris (comma separated), as json shaped like the web
+    /// api's several-tracks response
+    pub async fn tracks_json(&self, uris: String) -> Result<String, String> {
+        artist::tracks_json(&self.session()?, &uris).await
+    }
+
+    /// a request to spotify's jam service (social-connect) or to connect
+    /// state, where the jam's player and queue live. `request` is "METHOD
+    /// path", then a newline and a json body if there is one; "DEVICE"
+    /// answers this session's device id. the answer is the status (200, 404,
+    /// 403 or ERR), a newline, and what spotify sent
+    pub async fn social_connect_json(&self, request: String) -> Result<String, String> {
+        let session = self.session()?;
+        let (head, body) = request.split_once('\n').unwrap_or((request.as_str(), ""));
+        if head.trim() == "DEVICE" {
+            return Ok(format!("200\n{}", session.device_id()));
+        }
+        let (method, endpoint) = head
+            .trim()
+            .split_once(' ')
+            .ok_or_else(|| format!("not a request: {head}"))?;
+        let method = match method {
+            "GET" => http::Method::GET,
+            "POST" => http::Method::POST,
+            "PUT" => http::Method::PUT,
+            "DELETE" => http::Method::DELETE,
+            other => return Err(format!("not a method: {other}")),
+        };
+        let endpoint = endpoint.trim().trim_start_matches('/');
+        if !(endpoint.starts_with("social-connect/") || endpoint.starts_with("connect-state/"))
+            || endpoint.contains("..")
+        {
+            return Err(format!("not a jam endpoint: {endpoint}"));
+        }
+        let mut headers = http::HeaderMap::new();
+        if !body.trim().is_empty() {
+            headers.insert(
+                http::header::CONTENT_TYPE,
+                http::HeaderValue::from_static("application/json"),
+            );
+        }
+        let body = body.trim();
+        match session
+            .spclient()
+            .request(
+                &method,
+                &format!("/{endpoint}"),
+                Some(headers),
+                (!body.is_empty()).then_some(body.as_bytes()),
+            )
+            .await
+        {
+            Ok(response) => Ok(format!("200\n{}", String::from_utf8_lossy(&response))),
+            Err(error) => {
+                let status = match error.kind {
+                    librespot::core::error::ErrorKind::NotFound => "404",
+                    librespot::core::error::ErrorKind::PermissionDenied => "403",
+                    _ => "ERR",
+                };
+                Ok(format!("{status}\n{error}"))
+            }
+        }
     }
 
     /// a playlist's songs read through the session, as json shaped like the
@@ -1291,7 +1440,7 @@ impl SpotifyCore {
         };
         let timeline = Arc::clone(&self.timeline);
         std::thread::Builder::new()
-            .name("swiftify-local-end".to_owned())
+            .name("swift-local-end".to_owned())
             .spawn(move || {
                 while !cancel.load(Ordering::Relaxed) && !sink.empty() {
                     std::thread::sleep(Duration::from_millis(200));
@@ -1340,6 +1489,8 @@ async fn monitor_player_events(
     timeline: Arc<Mutex<PlaybackTimeline>>,
     local_playback_active: Arc<AtomicBool>,
     slot_active: Arc<AtomicBool>,
+    lead: OutputLead,
+    dsp: dsp::SharedDsp,
 ) {
     while let Some(event) = events.recv().await {
         // the connected librespot player remains alive while a file of the
@@ -1362,13 +1513,15 @@ async fn monitor_player_events(
             PlayerEvent::Playing { position_ms, .. }
             | PlayerEvent::PositionChanged { position_ms, .. }
             | PlayerEvent::PositionCorrection { position_ms, .. } => {
-                timeline.observe_position(position_ms, Some(true));
+                timeline.observe_decoded(position_ms, lead.ms(), dsp.get().tempo);
             }
             PlayerEvent::Paused { position_ms, .. } => {
                 timeline.observe_position(position_ms, Some(false));
             }
             PlayerEvent::Seeked { position_ms, .. } => {
                 timeline.observe_position(position_ms, None);
+                // a seek leaves what was queued before it to play out
+                timeline.hold(lead.ms());
             }
             PlayerEvent::TrackChanged { audio_item } => {
                 timeline.duration_ms = audio_item.duration_ms;
@@ -1470,6 +1623,36 @@ mod tests {
             timeline.current_position_ms(),
             10_000 + PlaybackTimeline::STALL_TIMEOUT.as_millis() as u32
         );
+    }
+
+    #[test]
+    fn a_decoded_position_is_put_back_by_what_is_still_queued() {
+        let mut timeline = PlaybackTimeline::default();
+        timeline.observe_decoded(10_000, 400, 1.0);
+        assert_eq!(timeline.position_ms, 9_600);
+
+        // at double speed the queued audio covers twice as much of the song
+        timeline.observe_decoded(10_000, 400, 2.0);
+        assert_eq!(timeline.position_ms, 9_200);
+    }
+
+    #[test]
+    fn a_track_starting_behind_the_last_ones_end_waits_for_it() {
+        let mut timeline = PlaybackTimeline::default();
+        timeline.observe_decoded(100, 500, 1.0);
+        assert_eq!(timeline.position_ms, 0);
+        // 400 ms of the last track are still to play
+        assert_eq!(timeline.current_position_ms(), 0);
+        assert!(timeline.observed_at.unwrap() > Instant::now() + Duration::from_millis(300));
+    }
+
+    #[test]
+    fn the_clock_runs_at_the_playback_speed() {
+        let mut timeline = PlaybackTimeline::default();
+        timeline.observe_decoded(10_000, 0, 2.0);
+        timeline.observed_at = Instant::now().checked_sub(Duration::from_secs(1));
+        let position = timeline.current_position_ms();
+        assert!((12_000..12_100).contains(&position), "{position}");
     }
 
     #[test]

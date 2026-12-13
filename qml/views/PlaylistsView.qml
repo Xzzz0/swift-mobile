@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import Swiftify
+import Swift
 
 // My Playlists, or the pinned ones (PlaylistGridView / PinnedPlaylistsView):
 // an adaptive grid of 180-240 px tiles. `local`, it is Local Files: the
@@ -21,7 +21,7 @@ GridView {
     // each cell's 20 px gap is split either side of its tile, and the grid
     // reaches 10 px past the margin so the tiles themselves line up with it
     readonly property real available: width - 2 * margin + 20
-    readonly property int columns: Math.max(1, Math.floor(available / 200))
+    readonly property int columns: Math.max(1, Math.floor(available / (App.mobile ? 165 : 200)))
     readonly property real tile: available / columns - 20
     property playlist menuPlaylist
 
@@ -166,7 +166,7 @@ GridView {
         Reveal.shown: root.pinnedOnly && Library.pinnedPlaylists.count === 0
         symbol: "push_pin"
         title: qsTr("No Pinned Playlists")
-        description: qsTr("Right-click a playlist to pin it here.")
+        description: App.mobile ? qsTr("Hold a playlist to pin it here.") : qsTr("Right-click a playlist to pin it here.")
     }
 
     MenuLoader {

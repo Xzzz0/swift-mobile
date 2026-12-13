@@ -8,7 +8,8 @@ env_logger = "0.11"
 hound = "3.5.1"
 # a playlist read through the session (playlist.rs), as librespot reads it
 http = "=1.5.0"
-librespot = "=0.8.0"
+# the tls comes with the target, below
+librespot = { version = "=0.8.0", default-features = false, features = ["rodio-backend"] }
 rustfft = "=6.4.1"
 # local music: mp3, flac, ogg vorbis, wav and aiff, and aac or apple lossless
 # in an mp4 (m4a) container, all through symphonia, librespot's own decoder
@@ -25,14 +26,26 @@ serde_json = "1"
 swift-bridge = { version = "=0.1.59", features = ["async"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 
+[target.'cfg(not(target_os = "android"))'.dependencies]
+librespot = { version = "=0.8.0", default-features = false, features = ["native-tls", "with-libmdns"] }
+
+# no system openssl to link against, and the log goes to logcat
+[target.'cfg(target_os = "android")'.dependencies]
+librespot = { version = "=0.8.0", default-features = false, features = ["rustls-tls-webpki-roots"] }
+android_logger = { version = "0.15", default-features = false }
+log = "0.4"
+ndk-context = "0.1"
+
 [build-dependencies]
+# compiles signalsmith stretch (vendor/signalsmith-stretch) for the dsp chain
+cc = "=1.4.4"
 swift-bridge-build = { version = "=0.1.59", optional = true }
 
 [features]
 default = ["swift"]
 # the swift-bridge interface the macos and ios apps link against.
 swift = ["dep:swift-bridge", "dep:swift-bridge-build"]
-# a plain c abi for the linux qt front end (include/swiftify_core.h).
+# a plain c abi for the linux qt front end (include/swift_core.h).
 capi = []
 
 [lib]

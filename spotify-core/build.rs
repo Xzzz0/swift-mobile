@@ -1,8 +1,24 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    build_stretch();
 
     #[cfg(feature = "swift")]
     generate_swift_bridge();
+}
+
+/// signalsmith stretch, which moves tempo and key for the dsp chain, behind
+/// the few c functions src/stretch.cpp gives it
+fn build_stretch() {
+    println!("cargo:rerun-if-changed=src/stretch.cpp");
+    println!("cargo:rerun-if-changed=vendor/signalsmith-stretch");
+    cc::Build::new()
+        .cpp(true)
+        .std("c++14")
+        .file("src/stretch.cpp")
+        .include("vendor/signalsmith-stretch")
+        .opt_level(3)
+        .warnings(false)
+        .compile("swift_stretch");
 }
 
 /// writes the swift glue the xcode project compiles. only the apple apps need

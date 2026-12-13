@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import Swiftify
+import Swift
 
 // an artist (ArtistDetailView): top songs, then albums and singles
 Flickable {
@@ -135,8 +135,8 @@ Flickable {
 
                     required property album album
 
-                    width: Appearance.sizes.cardSize
-                    height: Appearance.sizes.cardSize + 64
+                    width: Appearance.sizes.gridCard(albums.width)
+                    height: width + 64
 
                     // built half a screen ahead, drawn only in sight; the
                     // place itself stays, as the flow lays out only what shows
@@ -145,6 +145,7 @@ Flickable {
                         visible: root.reaches(column.y + albums.y + place.y, place.height, 0)
                         asynchronous: true
                         sourceComponent: MediaCard {
+                            artworkSize: place.width
                             artworkUrl: place.album.artworkUrl
                             title: place.album.name
                             subtitle: place.album.releaseDate.slice(0, 4)

@@ -7,10 +7,10 @@
 
 #include "spotify/SpotifyTypes.h"
 
-/// audio another program plays, as the rust core takes it (swiftify_core.h)
-struct SwiftifyLiveBuffer;
+/// audio another program plays, as the rust core takes it (swift_core.h)
+struct SwiftLiveBuffer;
 
-namespace swiftify {
+namespace swift {
 
 /// what the player asks of the audio core: the rust core in the app, a fake in
 /// tests. calls that can fail throw SpotifyError with the core's own message;
@@ -48,6 +48,12 @@ public:
     /// an artist's top songs read through the session, shaped like the web
     /// api's top tracks response, which spotify took away
     virtual QCoro::Task<QString> artistTopTracksJson(QString artistUri) = 0;
+    /// songs by their uris (comma separated): {"tracks": [web api tracks]}
+    virtual QCoro::Task<QString> tracksJson(QString uris) = 0;
+    /// a request to spotify's jam service or connect state, "METHOD path",
+    /// a newline and a json body; or "DEVICE" for the session's device id.
+    /// completes with the status (200, 404, 403, ERR), a newline, the answer
+    virtual QCoro::Task<QString> socialConnectJson(QString request) = 0;
 
     virtual void play() = 0;
     virtual void pause() = 0;
@@ -70,7 +76,7 @@ public:
     /// plays what is pushed into `buffer` through the equalizer and the
     /// analyser, in place of whatever played; one already playing carries on.
     /// false if this core can't, or failed to
-    virtual bool playLiveBuffer(SwiftifyLiveBuffer *) { return false; }
+    virtual bool playLiveBuffer(SwiftLiveBuffer *) { return false; }
     virtual void stopLiveBuffer() {}
     /// the rate live audio plays at without being resampled; 0 if unknown
     virtual quint32 liveOutputRate() const { return 0; }
@@ -79,6 +85,14 @@ public:
     /// in spotify on a phone, playing through a connect device), which goes
     /// on by its own queue. false if nothing else is in charge here
     virtual bool skipRemote(bool /*forward*/) { return false; }
+    /// plays `uris` from `index` through what is in charge here, so a phone
+    /// following it shows them. the song arrives as remoteTrackStarted. false
+    /// if nothing else is in charge, and it is swift's own to play
+    virtual bool playOnRemote(const QStringList & /*uris*/, int /*index*/, bool /*shuffle*/, bool /*repeat*/,
+                              bool /*repeatTrack*/)
+    {
+        return false;
+    }
 
     virtual void setSpectrumEnabled(bool enabled) = 0;
     /// copies up to `capacity` band levels, 0...1; returns how many
@@ -87,11 +101,15 @@ public:
     static constexpr int kSpectrumBands = 48;
 
 signals:
-    /// something other than swiftify started `song` here, and what follows
-    /// it is up to that, until swiftify plays something again
-    void remoteTrackStarted(const swiftify::Song &song);
+    /// something other than swift started `song` here, and what follows
+    /// it is up to that, until swift plays something again
+    void remoteTrackStarted(const swift::Song &song);
     /// playback here was paused or resumed from elsewhere
     void remotePlayingChanged(bool playing);
+    /// the volume was changed from elsewhere and the core already applied it
+    void remoteVolumeChanged(float volume);
+    /// whatever started the song here took playback somewhere else
+    void remoteEnded();
 };
 
-} // namespace swiftify
+} // namespace swift

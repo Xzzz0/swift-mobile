@@ -7,7 +7,7 @@
 #include "playback/PlaybackState.h"
 #include "spotify/CredentialStore.h"
 #include "spotify/SpotifySession.h"
-#if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+#if defined(SWIFT_HAS_DBUS) && defined(Q_OS_LINUX)
 #include "system/dbus/Mpris.h"
 #endif
 
@@ -19,8 +19,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 
-using namespace swiftify;
-using swiftify::testing::FakeCore;
+using namespace swift;
+using swift::testing::FakeCore;
 
 namespace {
 
@@ -55,7 +55,7 @@ class PlaybackTest : public QObject {
 private:
     struct Rig {
         QTemporaryDir directory;
-        Settings settings {directory.filePath(QStringLiteral("swiftify.conf"))};
+        Settings settings {directory.filePath(QStringLiteral("swift.conf"))};
         ErrorCenter errors {nullptr};
         MemoryCredentialStore credentials;
         QNetworkAccessManager network;
@@ -64,7 +64,7 @@ private:
         PlaybackController player {&core, &session, &settings, &errors};
 
         explicit Rig(const QString &path = {})
-            : settings(path.isEmpty() ? directory.filePath(QStringLiteral("swiftify.conf")) : path)
+            : settings(path.isEmpty() ? directory.filePath(QStringLiteral("swift.conf")) : path)
         {
         }
 
@@ -277,6 +277,73 @@ private slots:
         QVERIFY(!rig.core.log.mid(logged).contains(QStringLiteral("skip next")));
     }
 
+    void aSongPickedHereWhileAPhoneIsInChargeGoesThroughIt()
+    {
+        Rig rig;
+        const QList<Song> files = makeQueue(2);
+        Song first;
+        first.name = QStringLiteral("First");
+        first.uri = QStringLiteral("spotify:track:first");
+        Song second;
+        second.name = QStringLiteral("Second");
+        second.uri = QStringLiteral("spotify:track:second");
+        rig.core.remote = true;
+        emit rig.core.remoteTrackStarted(first);
+
+        // the phone is told, and the song arrives from it. a file in the
+        // queue is left out, since spotify could not play it
+        rig.player.play(second, {first, files[0], second});
+        QCOMPARE(rig.core.log.last(),
+                 QStringLiteral("load spotify:track:first,spotify:track:second at 1"));
+        QVERIFY(!rig.player.isLoading());
+        emit rig.core.remoteTrackStarted(second);
+        QCOMPARE(rig.player.currentSong().uri, second.uri);
+
+        // a file of one's own is swift's to play
+        rig.player.play(files[1], files);
+        QVERIFY(rig.player.isLoading());
+        rig.finishLoading();
+        QCOMPARE(rig.player.currentSong().uri, files[1].uri);
+    }
+
+    void theVolumeSetElsewhereShowsHereWithoutBeingSentBack()
+    {
+        Rig rig;
+        rig.player.setVolume(0.75);
+        const float atTheCore = rig.core.volume();
+        QSignalSpy changed(&rig.player, &PlaybackController::volumeChanged);
+
+        emit rig.core.remoteVolumeChanged(0.25f);
+        QCOMPARE(rig.player.volume(), 0.25);
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(rig.settings.value(QStringLiteral("playerVolume")).toDouble(), 0.25);
+        // the core had it first, and telling it again would echo to the phone
+        QCOMPARE(rig.core.volume(), atTheCore);
+    }
+
+    void aSongThePhoneTookElsewhereStaysAndPlaysHereAgain()
+    {
+        Rig rig;
+        // a file, as this rig has no spotify session to load a song with
+        const Song picked = makeQueue(1)[0];
+        rig.core.remote = true;
+        emit rig.core.remoteTrackStarted(picked);
+        QVERIFY(rig.player.isPlaying());
+
+        emit rig.core.remoteEnded();
+        QVERIFY(!rig.player.isPlaying());
+        QCOMPARE(rig.player.currentSong().uri, picked.uri);
+        QCOMPARE(rig.session.status(), QStringLiteral("Paused"));
+
+        // nothing of the phone's is left to resume, so play loads it here
+        rig.core.remote = false;
+        rig.player.resume();
+        QVERIFY(rig.player.isLoading());
+        rig.finishLoading();
+        QVERIFY(rig.player.isPlaying());
+        QCOMPARE(rig.player.currentSong().uri, picked.uri);
+    }
+
     void theQueueStepsOnWithoutAReset()
     {
         Rig rig;
@@ -332,7 +399,7 @@ private slots:
         // something other than a song, a reconnect for a download, replaced
         // the request in the core before it made any sound
         rig.settle();
-        rig.core.take(QStringLiteral("playFile"))->fail(QString::fromLatin1(SWIFTIFY_CORE_SUPERSEDED));
+        rig.core.take(QStringLiteral("playFile"))->fail(QString::fromLatin1(SWIFT_CORE_SUPERSEDED));
         rig.settle();
         QVERIFY(rig.player.isLoading());
         QVERIFY(rig.errors.message().isEmpty());
@@ -643,7 +710,64 @@ private slots:
         QVERIFY(rig.player.activeQueue().isEmpty());
     }
 
-#if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+    void wordTimingsFollowTheLinesOfTheMasterPlaying()
+    {
+        const auto yrc = [](int firstMs) {
+            QString text;
+            const QStringList sung {QStringLiteral("first of the lines"), QStringLiteral("second of the lines"),
+                                    QStringLiteral("chorus of the song"), QStringLiteral("third of the lines"),
+                                    QStringLiteral("chorus of the song")};
+            for (int line = 0; line < sung.size(); ++line) {
+                const int start = firstMs + line * 4000;
+                text += QStringLiteral("[%1,3000](%1,3000,0)%2\n").arg(start).arg(sung.at(line));
+            }
+            return text;
+        };
+        const auto spotify = [](int firstMs) {
+            QString text;
+            const QStringList sung {QStringLiteral("First of the lines"), QStringLiteral("Second of the lines,"),
+                                    QStringLiteral("Chorus of the song"), QStringLiteral("Third of the lines"),
+                                    QStringLiteral("Chorus of the song")};
+            for (int line = 0; line < sung.size(); ++line) {
+                const int start = firstMs + line * 4000;
+                text += QStringLiteral("[%1:%2.%3]%4\n")
+                            .arg(start / 60000, 2, 10, QLatin1Char('0'))
+                            .arg(start / 1000 % 60, 2, 10, QLatin1Char('0'))
+                            .arg(start % 1000 / 10, 2, 10, QLatin1Char('0'))
+                            .arg(sung.at(line));
+            }
+            return text;
+        };
+
+        // a longer intro on the master playing: everything moves with it
+        auto later = Lyrics::fromYrc(yrc(10'000));
+        later->alignTo(*Lyrics::fromLrc(spotify(11'500)));
+        QCOMPARE(later->lines.at(0).startTimeMs, 11'500u);
+        QCOMPARE(later->lines.at(0).syllables.first().startTimeMs, 11'500u);
+        QCOMPARE(later->lines.at(4).syllables.last().endTimeMs, 11'500u + 16'000u + 3000u);
+
+        // a person stamping lines a little early says nothing about the master
+        auto close = Lyrics::fromYrc(yrc(10'000));
+        close->alignTo(*Lyrics::fromLrc(spotify(9'850)));
+        QCOMPARE(close->lines.at(0).startTimeMs, 10'000u);
+
+        // other words: nothing to go by
+        auto other = Lyrics::fromYrc(yrc(10'000));
+        other->alignTo(*Lyrics::fromLrc(QStringLiteral(
+            "[00:20.00]nothing alike at all\n[00:24.00]neither is this one\n"
+            "[00:28.00]nor is this a match\n[00:32.00]and this does not fit\n")));
+        QCOMPARE(other->lines.at(0).startTimeMs, 10'000u);
+
+        // lines that do not agree on one distance are not a shifted master
+        const QString scattered = QStringLiteral(
+            "[00:07.00]First of the lines\n[00:14.00]Second of the lines\n[00:20.00]Chorus of the song\n"
+            "[00:27.00]Third of the lines\n[00:31.90]Chorus of the song\n");
+        auto disagreeing = Lyrics::fromYrc(yrc(10'000));
+        disagreeing->alignTo(*Lyrics::fromLrc(scattered));
+        QCOMPARE(disagreeing->lines.at(0).startTimeMs, 10'000u);
+    }
+
+#if defined(SWIFT_HAS_DBUS) && defined(Q_OS_LINUX)
     void mprisReflectsPlaybackStateAndControls()
     {
         Rig rig;

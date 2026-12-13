@@ -16,16 +16,18 @@
 #include "spotify/SpotifySession.h"
 #include "system/SingleInstance.h"
 #include "theme/PlayerStyle.h"
+#include "jam/JamSession.h"
+#include "jellyfin/JellyfinClient.h"
 #include "theme/Theme.h"
 
-#ifdef SWIFTIFY_HAS_SOLOIST
+#ifdef SWIFT_HAS_SOLOIST
 #include "soloist/SoloistCore.h"
 #endif
-#if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+#if defined(SWIFT_HAS_DBUS) && defined(Q_OS_LINUX)
 #include "system/dbus/Mpris.h"
 #include "system/dbus/SleepMonitor.h"
 #endif
-#if defined(SWIFTIFY_DESKTOP_INTEGRATION) && defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+#if defined(SWIFT_DESKTOP_INTEGRATION) && defined(SWIFT_HAS_DBUS) && defined(Q_OS_LINUX)
 #include "system/linux/AudioDeviceMonitor.h"
 #endif
 #ifdef Q_OS_MACOS
@@ -35,8 +37,13 @@
 #ifdef Q_OS_WIN
 #include "system/windows/WindowsIntegration.h"
 #endif
+#ifdef Q_OS_ANDROID
+#include "system/android/AndroidMedia.h"
+#endif
+#include "update/Updater.h"
 
-#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
+// qt counts android as linux, too
+#if (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)) || defined(Q_OS_WIN)
 #include <QApplication>
 #else
 #include <QGuiApplication>
@@ -69,9 +76,9 @@
 #include <cstdlib>
 #endif
 
-Q_IMPORT_QML_PLUGIN(SwiftifyPlugin)
+Q_IMPORT_QML_PLUGIN(SwiftPlugin)
 
-using namespace swiftify;
+using namespace swift;
 
 namespace {
 
@@ -202,20 +209,20 @@ private:
 };
 #endif
 
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 /// alsa audio streams routing through pipewire or pulseaudio default to generic
-/// labels like "PipeWire ALSA [swiftify]" or "PulseAudio ALSA [swiftify]".
-/// these variables tell their alsa plugins to present the stream as Swiftify
+/// labels like "PipeWire ALSA [swift]" or "PulseAudio ALSA [swift]".
+/// these variables tell their alsa plugins to present the stream as Swift
 /// with its application icon and music media role in pavucontrol and mixers
 void setupAudioEnvironment()
 {
     if (!qEnvironmentVariableIsSet("PIPEWIRE_ALSA")) {
         qputenv("PIPEWIRE_ALSA",
-                "{ application.name=\"Swiftify\" application.icon-name=\"swiftify\" node.name=\"Swiftify\" "
-                "node.description=\"Swiftify\" media.name=\"Playback\" media.role=\"music\" }");
+                "{ application.name=\"Swift\" application.icon-name=\"swift\" node.name=\"Swift\" "
+                "node.description=\"Swift\" media.name=\"Playback\" media.role=\"music\" }");
     }
     if (!qEnvironmentVariableIsSet("PULSE_PROP")) {
-        qputenv("PULSE_PROP", "application.name=Swiftify application.icon_name=swiftify media.role=music");
+        qputenv("PULSE_PROP", "application.name=Swift application.icon_name=swift media.role=music");
     }
 }
 #endif
@@ -281,19 +288,22 @@ int main(int argc, char *argv[])
 #ifdef Q_OS_WIN
     WindowsIntegration::initializeProcess();
 #endif
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
     setupAudioEnvironment();
 #endif
 #ifdef Q_OS_MACOS
     startCompact(argv);
 #endif
     tuneSceneGraph();
-    QGuiApplication::setApplicationName(QStringLiteral("Swiftify"));
-    QGuiApplication::setApplicationVersion(QStringLiteral(SWIFTIFY_VERSION));
+    QGuiApplication::setApplicationName(QStringLiteral("Swift"));
+    QGuiApplication::setApplicationVersion(QStringLiteral(SWIFT_VERSION));
     // the wayland app id, which hyprland window rules and the .desktop file match.
-    QGuiApplication::setDesktopFileName(QStringLiteral("swiftify"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("swift"));
+#ifndef Q_OS_ANDROID
+    paths::migrateFromSwiftify();
+#endif
     // the tray menu can fall back to widgets on linux
-#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
+#if (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)) || defined(Q_OS_WIN)
     QApplication application(argc, argv);
 #else
     QGuiApplication application(argc, argv);
@@ -310,13 +320,20 @@ int main(int argc, char *argv[])
 #endif
 #ifndef Q_OS_MACOS
     // x11 shows this; wayland goes by the desktop entry, macos by the bundle
-    QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/qt/qml/Swiftify/resources/swiftify-icon.png")));
+    QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/qt/qml/Swift/resources/swift-icon.png")));
 #endif
 
+#ifdef Q_OS_ANDROID
+    AndroidMedia::prepareProcess();
+#endif
+
+    // android runs an app once as it is, and has no socket to share
     SingleInstance instance;
+#ifndef Q_OS_ANDROID
     if (instance.forwardToRunningInstance(QCoreApplication::arguments())) {
         return EXIT_SUCCESS;
     }
+#endif
 #ifdef Q_OS_MACOS
     WindowTuner windowTuner;
     application.installEventFilter(&windowTuner);
@@ -324,7 +341,7 @@ int main(int argc, char *argv[])
     WheelNotches wheelNotches;
     application.installEventFilter(&wheelNotches);
 
-    // the plain style: every control swiftify shows is drawn by its own components.
+    // the plain style: every control swift shows is drawn by its own components.
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     fonts::loadIconFont();
     fonts::loadInterfaceFont();
@@ -335,7 +352,7 @@ int main(int argc, char *argv[])
     ErrorCenter errors(nullptr);
     QNetworkAccessManager network;
     RustCore rustCore;
-#ifdef SWIFTIFY_HAS_SOLOIST
+#ifdef SWIFT_HAS_SOLOIST
     // spotify's songs through soloist when it is installed and has a key, with
     // the rust core keeping the login, lyrics and local files
     std::unique_ptr<SoloistCore> soloistCore;
@@ -343,7 +360,10 @@ int main(int argc, char *argv[])
         soloistCore = std::make_unique<SoloistCore>(&rustCore, std::move(*soloist));
     }
     PlaybackCore &core = soloistCore ? static_cast<PlaybackCore &>(*soloistCore) : rustCore;
+    // soloist is a connect device already; two would both be called Swift
+    rustCore.setConnectDeviceEnabled(!soloistCore);
 #else
+    rustCore.setConnectDeviceEnabled(true);
     PlaybackCore &core = rustCore;
 #endif
     // what playback connects with: the streaming quality, and how much of
@@ -356,9 +376,17 @@ int main(int argc, char *argv[])
     applyStreaming();
     QObject::connect(&settings, &Settings::streamingQualityChanged, &core, applyStreaming);
     QObject::connect(&settings, &Settings::songCacheMegabytesChanged, &core, applyStreaming);
+#ifdef Q_OS_ANDROID
+    FileCredentialStore credentials(paths::dataDirectory() + QStringLiteral("/logins"));
+#else
     KeychainCredentialStore credentials;
+#endif
     SpotifySession session(&core, &credentials, &network, &errors);
+    // the person's jellyfin server, in spotify's place while it is the source
+    JellyfinClient jellyfin(&credentials, &network, &settings, &errors);
+    session.attachJellyfin(&jellyfin);
     PlaybackController player(&core, &session, &settings, &errors);
+    jellyfin.attachPlayer(&player);
     DiscordPresence discord(&player, &settings);
     LibraryStore library(&session, &settings, &errors);
     library.attachPlayer(&player);
@@ -371,23 +399,33 @@ int main(int argc, char *argv[])
     AppController app(nullptr);
     ArtworkCache artwork(&network);
     PlayerStyle playerStyle(&player, &theme, &artwork);
+    JamSession jam(&session);
     SpectrumSource spectrum(&core, &player);
+    Updater updater(&network, app.version(), paths::cacheDirectory());
+#ifdef Q_OS_ANDROID
+    updater.start();
+#endif
 
     QObject::connect(&instance, &SingleInstance::commandReceived, &app, &AppController::handleCommand);
+#ifndef Q_OS_ANDROID
     instance.listen();
+#endif
 
 // qt finds d-bus on macos too, but mpris and logind only exist on linux
-#if defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+#if defined(SWIFT_HAS_DBUS) && defined(Q_OS_LINUX)
     Mpris mpris(&player);
     QObject::connect(&mpris, &Mpris::raiseRequested, &app, &AppController::raiseRequested);
     QObject::connect(&mpris, &Mpris::quitRequested, &app, &AppController::quit);
     SleepMonitor sleepMonitor(&player);
 #endif
+#ifdef Q_OS_ANDROID
+    AndroidMedia media(&player, &session, &artwork);
+#endif
 #ifdef Q_OS_MACOS
     // the media keys, headphone buttons and control centre's now playing
     NowPlaying nowPlaying(&player, &artwork);
 #endif
-#if defined(SWIFTIFY_DESKTOP_INTEGRATION) && defined(SWIFTIFY_HAS_DBUS) && defined(Q_OS_LINUX)
+#if defined(SWIFT_DESKTOP_INTEGRATION) && defined(SWIFT_HAS_DBUS) && defined(Q_OS_LINUX)
     AudioDeviceMonitor devices;
     QObject::connect(&devices, &AudioDeviceMonitor::outputLost, &player, &PlaybackController::invalidateAudioOutput);
     QObject::connect(&devices, &AudioDeviceMonitor::outputArrived, &mpris, &Mpris::noteOutputArrived);
@@ -409,7 +447,7 @@ int main(int argc, char *argv[])
     engine.addImageProvider(QStringLiteral("art"), new ArtworkImageProvider);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &application,
                      [] { QCoreApplication::exit(EXIT_FAILURE); }, Qt::QueuedConnection);
-    engine.loadFromModule("Swiftify", "Main");
+    engine.loadFromModule("Swift", "Main");
     // the first launch carries out its own command too, once the window exists
     if (const QString command = SingleInstance::commandFrom(QCoreApplication::arguments()); command != QLatin1StringView("raise")) {
         app.handleCommand(command);

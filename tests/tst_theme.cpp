@@ -14,7 +14,7 @@
 #include <QTest>
 #include <QUrl>
 
-using namespace swiftify;
+using namespace swift;
 
 namespace {
 
@@ -94,7 +94,7 @@ private slots:
     {
         QFETCH(bool, dark);
         QTemporaryDir directory;
-        Settings settings(directory.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(directory.filePath(QStringLiteral("swift.conf")));
         settings.setThemeMode(dark ? QStringLiteral("dark") : QStringLiteral("light"));
         Theme theme(&settings);
         const themes::Family *spotify = themes::find(QStringLiteral("spotify"));
@@ -137,7 +137,7 @@ private slots:
     void readsAndFollowsTheMatugenFile()
     {
         QTemporaryDir directory;
-        Settings settings(directory.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(directory.filePath(QStringLiteral("swift.conf")));
         settings.setThemeSource(QStringLiteral("system"));
         const QString path = directory.filePath(QStringLiteral("colors.json"));
         settings.setMatugenColorsPath(path);
@@ -227,7 +227,7 @@ private slots:
         QVERIFY(writeJson(config + QStringLiteral("/colors.json"), "{\"primary\": \"#123456\"}"));
         // Even valid-looking input templates must never override generated output.
         QVERIFY(writeJson(config + QStringLiteral("/templates/colors.json"), matugenJson(red)));
-        Settings settings(paths.directory.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(paths.directory.filePath(QStringLiteral("swift.conf")));
         settings.setThemeSource(QStringLiteral("system"));
         Theme theme(&settings);
         QVERIFY(theme.usingSystemScheme());
@@ -265,7 +265,7 @@ private slots:
         QVERIFY(writeJson(paths.directory.filePath(QStringLiteral("cache/DankMaterialShell/cache.json")), matugenJson(blue)));
         // and it comes before a scheme in matugen's own folders
         QVERIFY(writeJson(paths.directory.filePath(QStringLiteral("config/matugen/colors.json")), matugenJson(red)));
-        Settings settings(paths.directory.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(paths.directory.filePath(QStringLiteral("swift.conf")));
         settings.setThemeSource(QStringLiteral("system"));
         settings.setThemeMode(QStringLiteral("dark"));
         Theme theme(&settings);
@@ -284,11 +284,11 @@ private slots:
         const auto red = Theme::rolesFromSeed(Qt::red, true, false);
         QDir().mkpath(paths.directory.filePath(QStringLiteral("cache/DankMaterialShell")));
         QVERIFY(writeJson(paths.directory.filePath(QStringLiteral("config/matugen/colors.json")), matugenJson(red)));
-        Settings settings(paths.directory.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(paths.directory.filePath(QStringLiteral("swift.conf")));
         settings.setThemeSource(QStringLiteral("system"));
         Theme theme(&settings);
         QCOMPARE(theme.colors()->primary(), red[std::size_t(MaterialScheme::Role::Primary)]);
-        // dms writing its scheme for the first time, after swiftify started
+        // dms writing its scheme for the first time, after swift started
         const QString dms = paths.directory.filePath(QStringLiteral("cache/DankMaterialShell/dms-colors.json"));
         QVERIFY(writeJson(dms, matugenJson(green)));
         QTRY_COMPARE_WITH_TIMEOUT(theme.systemSchemePath(), dms, 3000);
@@ -306,7 +306,7 @@ private slots:
         const QJsonObject modes{{"colors", QJsonObject{{"dark", QJsonDocument::fromJson(matugenJson(night)).object()},
                                                       {"light", QJsonDocument::fromJson(matugenJson(day)).object()}}}};
         QVERIFY(writeJson(custom, QJsonDocument(modes).toJson()));
-        Settings settings(paths.directory.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(paths.directory.filePath(QStringLiteral("swift.conf")));
         settings.setThemeSource(QStringLiteral("system"));
         settings.setThemeMode(QStringLiteral("dark"));
         settings.setMatugenColorsPath(QUrl::fromLocalFile(custom).toString());
@@ -342,7 +342,7 @@ private slots:
     void fallsBackWhenTheFileIsMissingOrIncomplete()
     {
         QTemporaryDir directory;
-        Settings settings(directory.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(directory.filePath(QStringLiteral("swift.conf")));
         settings.setThemeSource(QStringLiteral("system"));
         const QString path = directory.filePath(QStringLiteral("colors.json"));
         settings.setMatugenColorsPath(path);
@@ -398,7 +398,7 @@ private slots:
     void aThemeFollowsTheMode()
     {
         QTemporaryDir directory;
-        Settings settings(directory.filePath(QStringLiteral("swiftify.conf")));
+        Settings settings(directory.filePath(QStringLiteral("swift.conf")));
         settings.setThemeSource(QStringLiteral("catppuccin-mocha"));
         settings.setThemeMode(QStringLiteral("dark"));
         Theme theme(&settings);

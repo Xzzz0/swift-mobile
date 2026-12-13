@@ -17,7 +17,7 @@
 class QQmlEngine;
 class QJSEngine;
 
-namespace swiftify {
+namespace swift {
 
 class ErrorCenter;
 class LocalLibrary;
@@ -81,10 +81,10 @@ class LibraryStore : public QObject {
 
     Q_PROPERTY(Page page READ page NOTIFY destinationChanged FINAL)
     Q_PROPERTY(QString selectedPlaylistId READ selectedPlaylistId NOTIFY destinationChanged FINAL)
-    Q_PROPERTY(swiftify::Playlist selectedPlaylist READ selectedPlaylist NOTIFY selectedPlaylistChanged FINAL)
+    Q_PROPERTY(swift::Playlist selectedPlaylist READ selectedPlaylist NOTIFY selectedPlaylistChanged FINAL)
     Q_PROPERTY(bool selectedPlaylistEditable READ isSelectedPlaylistEditable NOTIFY selectedPlaylistChanged FINAL)
-    Q_PROPERTY(swiftify::Album currentAlbum READ currentAlbum NOTIFY destinationChanged FINAL)
-    Q_PROPERTY(swiftify::Artist currentArtist READ currentArtist NOTIFY destinationChanged FINAL)
+    Q_PROPERTY(swift::Album currentAlbum READ currentAlbum NOTIFY destinationChanged FINAL)
+    Q_PROPERTY(swift::Artist currentArtist READ currentArtist NOTIFY destinationChanged FINAL)
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY destinationChanged FINAL)
     /// how many destinations back goes through; the page host keeps one
     /// page for each, so going back shows the page as it was left
@@ -94,36 +94,36 @@ class LibraryStore : public QObject {
     Q_PROPERTY(QString profileName READ profileName NOTIFY profileChanged FINAL)
     Q_PROPERTY(QUrl profileArtworkUrl READ profileArtworkUrl NOTIFY profileChanged FINAL)
 
-    Q_PROPERTY(swiftify::PlaylistListModel *playlists READ playlists CONSTANT FINAL)
-    Q_PROPERTY(swiftify::PlaylistListModel *pinnedPlaylists READ pinnedPlaylists CONSTANT FINAL)
+    Q_PROPERTY(swift::PlaylistListModel *playlists READ playlists CONSTANT FINAL)
+    Q_PROPERTY(swift::PlaylistListModel *pinnedPlaylists READ pinnedPlaylists CONSTANT FINAL)
     Q_PROPERTY(int pinsRevision READ pinsRevision NOTIFY pinsChanged FINAL)
 
     /// the open playlist as stored, and as shown (filtered and sorted)
-    Q_PROPERTY(swiftify::SongListModel *playlistSongs READ playlistSongs CONSTANT FINAL)
-    Q_PROPERTY(swiftify::SongListModel *displayedPlaylistSongs READ displayedPlaylistSongs CONSTANT FINAL)
+    Q_PROPERTY(swift::SongListModel *playlistSongs READ playlistSongs CONSTANT FINAL)
+    Q_PROPERTY(swift::SongListModel *displayedPlaylistSongs READ displayedPlaylistSongs CONSTANT FINAL)
     Q_PROPERTY(QString playlistFilterQuery READ playlistFilterQuery WRITE setPlaylistFilterQuery NOTIFY playlistViewChanged FINAL)
     Q_PROPERTY(SortOrder playlistSortOrder READ playlistSortOrder WRITE setPlaylistSortOrder NOTIFY playlistViewChanged FINAL)
     Q_PROPERTY(bool playlistSortReversed READ playlistSortReversed WRITE setPlaylistSortReversed NOTIFY playlistViewChanged FINAL)
     Q_PROPERTY(bool canReorderPlaylist READ canReorderPlaylist NOTIFY playlistViewChanged FINAL)
 
-    Q_PROPERTY(swiftify::SongListModel *savedSongs READ savedSongs CONSTANT FINAL)
-    Q_PROPERTY(swiftify::SongListModel *recentlyPlayed READ recentlyPlayed CONSTANT FINAL)
-    Q_PROPERTY(swiftify::ArtistListModel *recommendedArtists READ recommendedArtists CONSTANT FINAL)
-    Q_PROPERTY(swiftify::AlbumListModel *recommendedAlbums READ recommendedAlbums CONSTANT FINAL)
-    Q_PROPERTY(swiftify::SongListModel *albumSongs READ albumSongs CONSTANT FINAL)
-    Q_PROPERTY(swiftify::SongListModel *artistTopSongs READ artistTopSongs CONSTANT FINAL)
-    Q_PROPERTY(swiftify::AlbumListModel *artistAlbums READ artistAlbums CONSTANT FINAL)
+    Q_PROPERTY(swift::SongListModel *savedSongs READ savedSongs CONSTANT FINAL)
+    Q_PROPERTY(swift::SongListModel *recentlyPlayed READ recentlyPlayed CONSTANT FINAL)
+    Q_PROPERTY(swift::ArtistListModel *recommendedArtists READ recommendedArtists CONSTANT FINAL)
+    Q_PROPERTY(swift::AlbumListModel *recommendedAlbums READ recommendedAlbums CONSTANT FINAL)
+    Q_PROPERTY(swift::SongListModel *albumSongs READ albumSongs CONSTANT FINAL)
+    Q_PROPERTY(swift::SongListModel *artistTopSongs READ artistTopSongs CONSTANT FINAL)
+    Q_PROPERTY(swift::AlbumListModel *artistAlbums READ artistAlbums CONSTANT FINAL)
 
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchChanged FINAL)
     Q_PROPERTY(bool searchIsCatchphrase READ searchIsCatchphrase NOTIFY searchChanged FINAL)
-    Q_PROPERTY(swiftify::SongListModel *searchSongs READ searchSongs CONSTANT FINAL)
-    Q_PROPERTY(swiftify::AlbumListModel *searchAlbums READ searchAlbums CONSTANT FINAL)
-    Q_PROPERTY(swiftify::ArtistListModel *searchArtists READ searchArtists CONSTANT FINAL)
-    Q_PROPERTY(swiftify::PlaylistListModel *searchPlaylists READ searchPlaylists CONSTANT FINAL)
+    Q_PROPERTY(swift::SongListModel *searchSongs READ searchSongs CONSTANT FINAL)
+    Q_PROPERTY(swift::AlbumListModel *searchAlbums READ searchAlbums CONSTANT FINAL)
+    Q_PROPERTY(swift::ArtistListModel *searchArtists READ searchArtists CONSTANT FINAL)
+    Q_PROPERTY(swift::PlaylistListModel *searchPlaylists READ searchPlaylists CONSTANT FINAL)
     Q_PROPERTY(bool hasSearchResults READ hasSearchResults NOTIFY searchChanged FINAL)
-    Q_PROPERTY(swiftify::SongListModel *searchHistory READ searchHistory CONSTANT FINAL)
+    Q_PROPERTY(swift::SongListModel *searchHistory READ searchHistory CONSTANT FINAL)
     /// the first eight, which is what the search page shows
-    Q_PROPERTY(swiftify::SongListModel *searchHistoryPreview READ searchHistoryPreview CONSTANT FINAL)
+    Q_PROPERTY(swift::SongListModel *searchHistoryPreview READ searchHistoryPreview CONSTANT FINAL)
 
     Q_PROPERTY(int savedRevision READ savedRevision NOTIFY savedChanged FINAL)
     /// how many songs are saved, before their list has loaded too; -1 unknown
@@ -230,30 +230,30 @@ public:
     Q_INVOKABLE void showLocalFiles();
     /// every music file of the person's own, as a list
     Q_INVOKABLE void showLocalTracks();
-    Q_INVOKABLE void selectPlaylist(const swiftify::Playlist &playlist);
+    Q_INVOKABLE void selectPlaylist(const swift::Playlist &playlist);
     Q_INVOKABLE void selectPlaylistById(const QString &id);
-    Q_INVOKABLE void selectAlbum(const swiftify::Album &album);
-    Q_INVOKABLE void selectArtist(const swiftify::Artist &artist);
-    Q_INVOKABLE void goToAlbum(const swiftify::Song &song);
-    Q_INVOKABLE void goToArtist(const swiftify::Song &song);
+    Q_INVOKABLE void selectAlbum(const swift::Album &album);
+    Q_INVOKABLE void selectArtist(const swift::Artist &artist);
+    Q_INVOKABLE void goToAlbum(const swift::Song &song);
+    Q_INVOKABLE void goToArtist(const swift::Song &song);
     Q_INVOKABLE void goBack();
 
     // --- library ---------------------------------------------------------------------
 
     Q_INVOKABLE bool isPinned(const QString &playlistId) const { return m_pinnedIds.contains(playlistId); }
-    Q_INVOKABLE void togglePinned(const swiftify::Playlist &playlist);
+    Q_INVOKABLE void togglePinned(const swift::Playlist &playlist);
     Q_INVOKABLE bool isSaved(const QString &uri) const { return m_savedUris.contains(uri); }
-    Q_INVOKABLE void toggleSaved(const swiftify::Song &song);
+    Q_INVOKABLE void toggleSaved(const swift::Song &song);
     Q_INVOKABLE QVariantList editablePlaylists() const;
     Q_INVOKABLE void clearSearchHistory();
     Q_INVOKABLE void retryLoadingPlaylists();
-    Q_INVOKABLE void addToPlaylist(const swiftify::Song &song, const swiftify::Playlist &playlist);
-    Q_INVOKABLE void removeFromPlaylist(const swiftify::Song &song, const swiftify::Playlist &playlist);
-    Q_INVOKABLE void removeFromSelectedPlaylist(const swiftify::Song &song);
+    Q_INVOKABLE void addToPlaylist(const swift::Song &song, const swift::Playlist &playlist);
+    Q_INVOKABLE void removeFromPlaylist(const swift::Song &song, const swift::Playlist &playlist);
+    Q_INVOKABLE void removeFromSelectedPlaylist(const swift::Song &song);
     /// moves `count` rows starting at `from` to before row `to`, in the open
     /// playlist's own order. contiguous ranges only.
     Q_INVOKABLE void moveSongs(int from, int count, int to);
-    Q_INVOKABLE void deletePlaylist(const swiftify::Playlist &playlist);
+    Q_INVOKABLE void deletePlaylist(const swift::Playlist &playlist);
     /// creates a playlist or updates the open one, then uploads `coverJpeg`
     /// when one is given. reports through playlistSaveFinished.
     Q_INVOKABLE void savePlaylist(bool isNew, const QString &name, const QString &description, bool isPublic,
@@ -378,6 +378,8 @@ private:
     PlaylistListModel *m_searchPlaylists;
     SongListModel *m_searchHistory;
     SongListModel *m_searchHistoryPreview;
+    /// every search play kept, spotify's and jellyfin's
+    QList<Song> m_searchHistoryAll;
 
     QSet<QString> m_savedUris;
     QSet<QString> m_pendingSavedUris;
@@ -407,4 +409,4 @@ private:
     TaskSlot m_search;
 };
 
-} // namespace swiftify
+} // namespace swift

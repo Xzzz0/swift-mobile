@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace swiftify {
+namespace swift {
 
 ImmersiveLayout::ImmersiveLayout(QObject *parent)
     : QObject(parent)
@@ -21,7 +21,7 @@ void ImmersiveLayout::set(qreal width, qreal height, bool showsSpectrum, bool sh
 
 qreal ImmersiveLayout::artworkSize() const
 {
-    const qreal metadataAndControls = chromeHeight();
+    qreal metadataAndControls = chromeHeight();
     qreal widthShare;
     qreal heightShare;
     if (m_showsPanel && m_circular) {
@@ -37,6 +37,13 @@ qreal ImmersiveLayout::artworkSize() const
         widthShare = 0.38;
         heightShare = 0.38;
     }
+    // upright on a phone there is nothing beside the cover
+    if (!m_showsPanel && m_windowWidth < 600 && m_windowHeight > m_windowWidth) {
+        widthShare = 0.82;
+        heightShare = 0.42;
+        // nor a volume slider under it
+        metadataAndControls -= 24;
+    }
     return std::max(0.0, std::min({m_circular ? 500.0 : 380.0, m_windowWidth * widthShare, m_windowHeight * heightShare,
                                    contentHeight() - metadataAndControls}));
 }
@@ -48,4 +55,4 @@ qreal ImmersiveLayout::chromeHeight() const
     return usesCompactSpacing() ? 274 : 318;
 }
 
-} // namespace swiftify
+} // namespace swift

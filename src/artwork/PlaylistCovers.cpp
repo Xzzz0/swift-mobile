@@ -15,7 +15,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace swiftify::covers {
+namespace swift::covers {
 
 namespace {
 
@@ -542,4 +542,4 @@ QRectF centredSquare(QSizeF size)
     return {(size.width() - edge) / 2, (size.height() - edge) / 2, edge, edge};
 }
 
-} // namespace swiftify::covers
+} // namespace swift::covers

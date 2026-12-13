@@ -13,11 +13,11 @@
 
 class QNetworkAccessManager;
 
-namespace swiftify {
+namespace swift {
 
 /// cover art, fetched once and kept (ArtworkDataRepository.swift).
 ///
-/// encoded bytes come through a disk cache under ~/.cache/Swiftify and a small
+/// encoded bytes come through a disk cache under ~/.cache/Swift and a small
 /// memory cache; requests for the same url share one download. decoded images
 /// are cached per size bucket, decoded off the gui thread straight at the size
 /// they are shown, never at the full size spotify serves.
@@ -59,4 +59,4 @@ public:
     QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
 };
 
-} // namespace swiftify
+} // namespace swift

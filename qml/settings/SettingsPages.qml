@@ -1,8 +1,8 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
-// the settings themselves (SwiftifySettingsView), one page per rail
+// the settings themselves (SwiftSettingsView), one page per rail
 // destination: what the visualizers and the backdrop cost, the sleep fade and
 // audio quality, the folders of music of the person's own, how the app fits
 // the desktop, how much it moves and draws, the
@@ -11,6 +11,12 @@ Item {
     id: root
 
     property int page: 0
+    /// a phone shows one service's login at a time, the one in use first
+    property bool showsJellyfin: Jellyfin.active
+    Connections {
+        target: Jellyfin
+        function onActiveChanged() { root.showsJellyfin = Jellyfin.active }
+    }
     readonly property list<string> fades: ["none", "finalSeconds", "entire"]
     readonly property list<int> qualities: [96, 160, 320]
     readonly property list<int> cacheSizes: [500, 1000, 2000]
@@ -18,6 +24,66 @@ Item {
     component Page: Column {
         width: parent ? parent.width : 0
         spacing: 24
+    }
+
+    /// one of the places music can come from: which it is, how its login
+    /// stands, and a mark on the one in use
+    component SourceRow: RippleButton {
+        id: source
+
+        property string symbol
+        property string shape
+        property string detail
+        property bool playing: false
+        property bool looking: false
+
+        width: parent ? parent.width : 0
+        implicitHeight: 72
+        leftPadding: 12
+        rightPadding: 12
+        buttonRadius: Appearance.rounding.normal
+        colBackground: looking ? Appearance.colors.secondaryContainer : "transparent"
+
+        contentItem: Item {
+            ShapeIcon {
+                id: sourceIcon
+                anchors.verticalCenter: parent.verticalCenter
+                size: 44
+                iconSize: 22
+                shape: source.shape
+                symbol: source.symbol
+                color: source.playing ? Appearance.colors.primary : Appearance.colors.surfaceContainerHighest
+                iconColor: source.playing ? Appearance.colors.onPrimary : Appearance.colors.onSurfaceVariant
+            }
+            Column {
+                anchors.left: sourceIcon.right
+                anchors.leftMargin: 14
+                anchors.right: mark.left
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+
+                StyledText {
+                    text: source.text
+                    font.pixelSize: Appearance.fontSize.normal
+                    font.weight: Font.DemiBold
+                }
+                StyledText {
+                    width: parent.width
+                    elide: Text.ElideRight
+                    text: source.detail
+                    font.pixelSize: Appearance.fontSize.smallie
+                    color: Appearance.colors.onSurfaceVariant
+                }
+            }
+            MaterialSymbol {
+                id: mark
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                text: source.playing ? "radio_button_checked" : "radio_button_unchecked"
+                iconSize: 24
+                color: source.playing ? Appearance.colors.primary : Appearance.colors.onSurfaceVariant
+            }
+        }
     }
 
     /// a login's state: a label, and the state beside a dot that says
@@ -70,6 +136,7 @@ Item {
 
             ContentSection {
                 title: qsTr("Visualizer")
+                titled: false
                 symbol: "graphic_eq"
 
                 ConfigSwitch {
@@ -135,7 +202,7 @@ Item {
                     onMoved: (value) => Settings.visualizerSensitivity = value
                 }
                 NoteText {
-                    text: qsTr("turn this off if u want lower cpu cost")
+                    text: App.mobile ? qsTr("Turn this off to save battery.") : qsTr("turn this off if u want lower cpu cost")
                 }
             }
         }
@@ -145,6 +212,7 @@ Item {
 
             ContentSection {
                 title: qsTr("Background")
+                titled: false
                 symbol: "wallpaper"
 
                 ConfigSwitch {
@@ -171,7 +239,7 @@ Item {
                     onMoved: (value) => Settings.backdropReactivity = value
                 }
                 NoteText {
-                    text: qsTr("turn this off if u want lower cpu cost")
+                    text: App.mobile ? qsTr("Turn this off to save battery.") : qsTr("turn this off if u want lower cpu cost")
                 }
             }
         }
@@ -215,7 +283,8 @@ Item {
                     onActivated: (index) => Settings.sleepTimerFade = root.fades[index]
                 }
                 NoteText {
-                    text: qsTr("fading lowers the volume as the timer runs down and restores it once playback stops.")
+                    text: App.mobile ? qsTr("The music gets quieter before the timer stops it.")
+                                     : qsTr("fading lowers the volume as the timer runs down and restores it once playback stops.")
                 }
             }
 
@@ -244,7 +313,8 @@ Item {
                     onActivated: (index) => Settings.songCacheMegabytes = root.cacheSizes[index]
                 }
                 NoteText {
-                    text: qsTr("both cache and quality apply the next time playback connects")
+                    text: App.mobile ? qsTr("Both apply the next time playback connects.")
+                                     : qsTr("both cache and quality apply the next time playback connects")
                 }
             }
         }
@@ -331,8 +401,86 @@ Item {
                 }
 
                 NoteText {
-                    text: qsTr("each songs title, artists, album and cover come from its own tags, and a .lrc file ")
+                    text: App.mobile ? qsTr("Titles and covers come from the files' own tags. A .lrc file beside a song gives its lyrics.")
+                          : qsTr("each songs title, artists, album and cover come from its own tags, and a .lrc file ")
                           + qsTr("beside a song gives its lyrics. you can also drop files or folders onto the window")
+                }
+            }
+
+            ContentSection {
+                title: qsTr("Lyrics")
+                symbol: "lyrics"
+
+                LyricsPicker {
+                    id: lyricsPicker
+                }
+
+                Item {
+                    visible: !App.mobile && Settings.lyricsFolder.length > 0
+                    width: parent ? parent.width : 0
+                    height: visible ? 48 : 0
+
+                    MaterialSymbol {
+                        id: lyricsFolderSymbol
+                        x: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "folder"
+                        iconSize: 20
+                        color: Appearance.colors.onSurfaceVariant
+                    }
+                    StyledText {
+                        anchors.left: lyricsFolderSymbol.right
+                        anchors.leftMargin: 12
+                        anchors.right: clearLyricsFolder.left
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Settings.lyricsFolder
+                        elide: Text.ElideMiddle
+                    }
+                    IconButton {
+                        id: clearLyricsFolder
+                        anchors.right: parent.right
+                        anchors.rightMargin: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        symbol: "close"
+                        size: 32
+                        iconSize: 18
+                        tooltip: qsTr("Remove")
+                        onClicked: Settings.lyricsFolder = ""
+                    }
+                }
+
+                Flow {
+                    x: 8
+                    width: parent.width - 16
+                    spacing: 8
+                    visible: !App.mobile
+                    topPadding: Settings.lyricsFolder.length > 0 ? 4 : 0
+                    bottomPadding: 8
+
+                    TextButton {
+                        variant: TextButton.Tonal
+                        symbol: Settings.lyricsFolder.length > 0 ? "folder_open" : "create_new_folder"
+                        text: Settings.lyricsFolder.length > 0 ? qsTr("Change Folder") : qsTr("Choose Folder")
+                        onClicked: lyricsPicker.pickFolder()
+                    }
+                }
+
+                ConfigSwitch {
+                    text: qsTr("Word-by-word lyrics from the internet")
+                    checked: Settings.onlineWordLyrics
+                    onToggledTo: (checked) => Settings.onlineWordLyrics = checked
+                }
+                NoteText {
+                    text: App.mobile ? qsTr("Each word lights up as it is sung. Swift sends the song's title and artist to NetEase to find them.")
+                          : qsTr("looks up lyrics where each word lights up as it is sung (from NetEase), sending the song's ")
+                          + qsTr("title and artist. a word-by-word .lrc of your own comes first; without either, lines light up whole")
+                }
+
+                NoteText {
+                    visible: !App.mobile
+                    text: qsTr("when spotify has no lyrics for a song, they come from an .lrc file in this folder, ")
+                          + qsTr("named \"Artist - Title.lrc\". \"Add Local .lrc File\" in a song's menu copies one in")
                 }
             }
         }
@@ -372,6 +520,12 @@ Item {
                     ]
                     onActivated: (index) => Settings.themeMode = ["system", "light", "dark"][index]
                 }
+                ConfigSwitch {
+                    objectName: "playerBarCoverColorsSwitch"
+                    text: qsTr("Player bar takes the cover's colours")
+                    checked: Settings.playerBarCoverColors
+                    onToggledTo: (checked) => Settings.playerBarCoverColors = checked
+                }
 
                 Flow {
                     x: 8
@@ -381,10 +535,13 @@ Item {
                     bottomPadding: 10
 
                     Repeater {
-                        model: Theme.themeOptions(Theme.dark)
+                        // a phone has no desktop whose colours to follow
+                        model: Theme.themeOptions(Theme.dark).filter(option => !App.mobile || option.id !== "system"
+                                                                               || Settings.themeSource === "system")
 
                         delegate: ThemeSwatch {
                             required property themeOption modelData
+                            width: App.mobile ? Math.floor((parent.width - 10) / 2) : implicitWidth
                             option: modelData
                             selected: modelData.id === Settings.themeSource
                             onClicked: Settings.themeSource = modelData.id
@@ -395,7 +552,7 @@ Item {
                 Item {
                     width: parent.width
                     height: path.implicitHeight + automatic.implicitHeight + 24
-                    visible: Settings.themeSource === "system"
+                    visible: Settings.themeSource === "system" && !App.mobile
 
                     OutlinedTextField {
                         id: path
@@ -429,6 +586,7 @@ Item {
                     }
                 }
                 NoteText {
+                    visible: !App.mobile
                     text: Settings.themeSource !== "system"
                         ? qsTr("these are hardcoded themes")
                         : (Theme.usingSystemScheme
@@ -441,7 +599,7 @@ Item {
 
             ContentSection {
                 // a mac window keeps its traffic lights, and has no tray
-                visible: !App.macOS
+                visible: !App.macOS && !App.mobile
                 title: qsTr("Window")
                 symbol: "web_asset"
 
@@ -476,7 +634,7 @@ Item {
                 }
                 NoteText {
                     text: App.windows
-                        ? qsTr("closing the window keeps Swiftify running in the tray. choose Quit Swiftify from the tray menu to exit.")
+                        ? qsTr("closing the window keeps Swift running in the tray. choose Quit Swift from the tray menu to exit.")
                         : qsTr("window buttons are for desktops that draw none of their own, Hyprland closes and moves windows itself")
                 }
             }
@@ -501,7 +659,8 @@ Item {
                     onToggledTo: (checked) => Settings.performanceMode = checked
                 }
                 NoteText {
-                    text: qsTr("reduced motion stops anything from constantly animating on its own, interactions still animate tho. ")
+                    text: App.mobile ? qsTr("Reduce motion stops what moves by itself. Performance mode turns off every animation and saves the most battery.")
+                        : qsTr("reduced motion stops anything from constantly animating on its own, interactions still animate tho. ")
                         + qsTr("performance mode goes way further, NOTHING animates! drastically improves performance but looks ugly imo")
                 }
             }
@@ -516,7 +675,7 @@ Item {
                     onToggledTo: (checked) => Settings.noShapes = checked
                 }
                 NoteText {
-                    text: qsTr("less shapes if you prefer minimalistic look")
+                    text: App.mobile ? qsTr("Hides the coloured shapes behind pages and icons.") : qsTr("less shapes if you prefer minimalistic look")
                 }
             }
         }
@@ -528,6 +687,7 @@ Item {
 
 
             ContentSection {
+                visible: !App.mobile
                 title: "Discord Rich Presence"
                 symbol: "share"
 
@@ -535,6 +695,103 @@ Item {
                     text: qsTr("Share listening activity")
                     checked: Settings.discordEnabled
                     onToggledTo: (checked) => Settings.discordEnabled = checked
+                }
+                // hiding it: the connection stays, Discord just shows nothing.
+                // a click hides it until clicked again; holding steps through
+                // timed hides and letting go takes the one showing
+                Item {
+                    width: parent.width
+                    height: 56
+                    visible: Settings.discordEnabled
+
+                    StyledText {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 12
+                        anchors.right: discordHide.left
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Activity on Discord")
+                        elide: Text.ElideRight
+                    }
+                    TextButton {
+                        id: discordHide
+                        objectName: "discordHide"
+
+                        readonly property var durations: [
+                            { minutes: 15, label: qsTr("Hide for 15 min") },
+                            { minutes: 30, label: qsTr("Hide for 30 min") },
+                            { minutes: 60, label: qsTr("Hide for 1 hour") },
+                            { minutes: 120, label: qsTr("Hide for 2 hours") }
+                        ]
+                        property int holdSteps: 0
+                        // the button never narrows mid-hold, so a shorter label
+                        // can't slide it out from under the pointer
+                        property real holdWidth: 0
+                        readonly property var held: holdSteps > 0 ? durations[(holdSteps - 1) % durations.length] : null
+                        readonly property bool showsHidden: Discord.hidden && !held
+
+                        function endHold() {
+                            holdSteps = 0
+                            holdWidth = 0
+                        }
+
+                        anchors.right: parent.right
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        implicitWidth: Math.max(naturalWidth, holdWidth)
+                        text: held ? held.label
+                            : !Discord.hidden ? qsTr("Hide activity")
+                            : Discord.hiddenUntil.getTime()
+                                ? qsTr("Hidden until %1 · Show again").arg(Qt.formatTime(Discord.hiddenUntil, "hh:mm"))
+                                : qsTr("Hidden · Show again")
+                        symbol: showsHidden ? "visibility" : "visibility_off"
+                        variant: showsHidden ? TextButton.Filled : TextButton.Tonal
+                        tooltip: qsTr("Hold to pick how long")
+
+                        onPressed: holdWidth = width
+                        onCanceled: endHold()
+                        onClicked: {
+                            if (held) Discord.hideFor(held.minutes)
+                            else if (Discord.hidden) Discord.show()
+                            else Discord.hideFor(0)
+                            endHold()
+                        }
+
+                        Timer {
+                            interval: 700
+                            repeat: true
+                            running: discordHide.down
+                            onTriggered: {
+                                discordHide.holdWidth = Math.max(discordHide.holdWidth, discordHide.width)
+                                discordHide.holdSteps++
+                            }
+                        }
+
+                        // each step pops the button a little. a transform of
+                        // its own: `scale` is busy holding the press squish
+                        readonly property bool popping: holdPop.running
+                        transform: Scale {
+                            id: holdPopScale
+                            origin.x: discordHide.width / 2
+                            origin.y: discordHide.height / 2
+                        }
+                        onHoldStepsChanged: {
+                            if (holdSteps <= 0) return
+                            if (!Appearance.performanceMode) holdPop.restart()
+                        }
+
+                        SequentialAnimation {
+                            id: holdPop
+                            ParallelAnimation {
+                                NumberAnimation { target: holdPopScale; property: "xScale"; to: 1.07; duration: 80; easing.type: Easing.OutCubic }
+                                NumberAnimation { target: holdPopScale; property: "yScale"; to: 1.07; duration: 80; easing.type: Easing.OutCubic }
+                            }
+                            ParallelAnimation {
+                                NumberAnimation { target: holdPopScale; property: "xScale"; to: 1; duration: 320; easing.type: Easing.OutBack; easing.overshoot: 2.2 }
+                                NumberAnimation { target: holdPopScale; property: "yScale"; to: 1; duration: 320; easing.type: Easing.OutBack; easing.overshoot: 2.2 }
+                            }
+                        }
+                    }
                 }
                 OutlinedTextField {
                     id: discordId
@@ -566,7 +823,125 @@ Item {
             }
 
             ContentSection {
-                title: qsTr("Account")
+                title: qsTr("Music Source")
+                symbol: "library_music"
+
+                SourceRow {
+                    objectName: "sourceSpotify"
+                    visible: App.mobile
+                    symbol: "graphic_eq"
+                    shape: "sunny"
+                    text: "Spotify"
+                    detail: Session.spotifyLibraryConnected && Session.spotifyConnected ? qsTr("Connected")
+                        : Session.spotifyLibraryConnected ? qsTr("Playback is missing")
+                        : Session.spotifyConnected ? qsTr("Library is missing") : qsTr("Not signed in")
+                    playing: !Jellyfin.active
+                    looking: !root.showsJellyfin
+                    onClicked: {
+                        root.showsJellyfin = false
+                        Jellyfin.active = false
+                    }
+                }
+                SourceRow {
+                    objectName: "sourceJellyfin"
+                    visible: App.mobile
+                    symbol: "dns"
+                    shape: "clover4"
+                    text: "Jellyfin"
+                    detail: Jellyfin.connected ? Jellyfin.userName : qsTr("Not signed in")
+                    playing: Jellyfin.active
+                    looking: root.showsJellyfin
+                    onClicked: {
+                        root.showsJellyfin = true
+                        if (Jellyfin.connected) {
+                            Jellyfin.active = true
+                        }
+                    }
+                }
+                ConfigSelection {
+                    visible: !App.mobile
+                    objectName: "musicSource"
+                    text: qsTr("Play music from")
+                    currentIndex: Jellyfin.active ? 1 : 0
+                    segments: [
+                        Segment { text: "Spotify" },
+                        Segment { text: "Jellyfin"; enabled: Jellyfin.connected }
+                    ]
+                    onActivated: (index) => Jellyfin.active = index === 1
+                }
+                NoteText {
+                    text: App.mobile ? qsTr("The whole app shows the one you pick. Both logins stay, and switching stops the music.")
+                          : qsTr("home, search, playlists and favourites show the one you pick. both logins are kept, and switching stops what is playing.")
+                }
+            }
+
+            ContentSection {
+                visible: !App.mobile || root.showsJellyfin
+                title: "Jellyfin"
+                symbol: "dns"
+
+                StatusRow {
+                    label: qsTr("Status")
+                    value: qsTranslate("Jellyfin", Jellyfin.status)
+                    good: Jellyfin.connected && Jellyfin.status === "Connected"
+                }
+                Item {
+                    width: parent.width
+                    height: 56
+                    visible: Jellyfin.connected
+
+                    Column {
+                        x: 12
+                        width: parent.width - 24
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 2
+
+                        StyledText {
+                            width: parent.width
+                            text: Jellyfin.userName
+                            elide: Text.ElideRight
+                            font.pixelSize: Appearance.fontSize.larger
+                            font.weight: Font.DemiBold
+                        }
+                        StyledText {
+                            width: parent.width
+                            text: Jellyfin.server
+                            elide: Text.ElideMiddle
+                            color: Appearance.colors.onSurfaceVariant
+                        }
+                    }
+                }
+                Flow {
+                    x: 8
+                    width: parent.width - 16
+                    spacing: 8
+                    visible: Jellyfin.connected
+
+                    TextButton {
+                        symbol: "logout"
+                        text: qsTr("Sign Out of Jellyfin")
+                        variant: App.mobile ? TextButton.Outlined : TextButton.Filled
+                        colBackground: App.mobile ? "transparent" : Appearance.colors.error
+                        colBackgroundHover: App.mobile ? Qt.alpha(Appearance.colors.error, 0.08) : Appearance.colors.errorHover
+                        labelColor: App.mobile ? Appearance.colors.error : Appearance.colors.onError
+                        onClicked: Jellyfin.signOut()
+                    }
+                }
+                JellyfinLogin {
+                    x: 8
+                    width: Math.min(460, parent.width - 16)
+                    topPadding: 4
+                    visible: !Jellyfin.connected
+                }
+                NoteText {
+                    text: App.mobile ? qsTr("Swift never keeps your password, only a token from your server.")
+                          : qsTr("your own server's songs, playlists and favourites. the password is sent once to sign in and never kept, only the token the server gives back.")
+                }
+            }
+
+            ContentSection {
+                visible: !App.mobile || !root.showsJellyfin
+                title: qsTr("Spotify Account")
                 symbol: "account_circle"
 
                 Item {
@@ -580,16 +955,17 @@ Item {
                         width: 48
                         height: 48
 
+                        // the profile on show is the source's, and this card is spotify's
                         ArtworkImage {
                             anchors.fill: parent
-                            Reveal.shown: Library.profileArtworkUrl.toString().length > 0
+                            Reveal.shown: !Jellyfin.active && Library.profileArtworkUrl.toString().length > 0
                             circular: true
-                            source: Library.profileArtworkUrl
+                            source: Jellyfin.active ? "" : Library.profileArtworkUrl
                             placeholderSymbol: "person"
                         }
                         MaterialSymbol {
                             anchors.centerIn: parent
-                            Reveal.shown: Library.profileArtworkUrl.toString().length === 0
+                            Reveal.shown: Jellyfin.active || Library.profileArtworkUrl.toString().length === 0
                             text: "account_circle"
                             iconSize: 48
                             fill: 1
@@ -606,16 +982,16 @@ Item {
 
                         StyledText {
                             width: parent.width
-                            text: Library.profileName.length > 0 ? Library.profileName : "Spotify"
+                            text: !Jellyfin.active && Library.profileName.length > 0 ? Library.profileName : "Spotify"
                             elide: Text.ElideRight
                             font.pixelSize: Appearance.fontSize.larger
                             font.weight: Font.DemiBold
                         }
                         StyledText {
                             width: parent.width
-                            text: Session.libraryConnected && Session.connected ? qsTr("Library and playback connected")
-                                : Session.libraryConnected ? qsTr("Library connected")
-                                : Session.connected ? qsTr("Playback connected") : qsTr("Not signed in")
+                            text: Session.spotifyLibraryConnected && Session.spotifyConnected ? qsTr("Library and playback connected")
+                                : Session.spotifyLibraryConnected ? qsTr("Library connected")
+                                : Session.spotifyConnected ? qsTr("Playback connected") : qsTr("Not signed in")
                             elide: Text.ElideRight
                             color: Appearance.colors.onSurfaceVariant
                         }
@@ -630,14 +1006,17 @@ Item {
                     TextButton {
                         symbol: "logout"
                         text: qsTr("Log Out")
-                        colBackground: Appearance.colors.error
-                        colBackgroundHover: Appearance.colors.errorHover
-                        labelColor: Appearance.colors.onError
-                        enabled: Session.libraryConnected || Session.connected
+                        variant: App.mobile ? TextButton.Outlined : TextButton.Filled
+                        colBackground: App.mobile ? "transparent" : Appearance.colors.error
+                        colBackgroundHover: App.mobile ? Qt.alpha(Appearance.colors.error, 0.08) : Appearance.colors.errorHover
+                        labelColor: App.mobile ? Appearance.colors.error : Appearance.colors.onError
+                        enabled: Session.spotifyLibraryConnected || Session.spotifyConnected
+                        visible: !App.mobile || enabled
                         onClicked: logOutDialog.open()
                     }
                 }
                 NoteText {
+                    visible: !App.mobile
                     text: qsTr("forgets both logins on this computer, local files stay of course")
                 }
 
@@ -646,7 +1025,8 @@ Item {
                     headline: qsTr("Log Out of Spotify?")
                     symbol: "logout"
                     iconShape: "ghostish"
-                    body: qsTr("swiftify forgets your library and playback logins on this computer. you can connect again any time.")
+                    body: App.mobile ? qsTr("Swift forgets both Spotify logins on this phone. You can connect again any time.")
+                          : qsTr("swift forgets your library and playback logins on this computer. you can connect again any time.")
 
                     buttons: [
                         TextButton {
@@ -669,13 +1049,14 @@ Item {
             }
 
             ContentSection {
-                title: qsTr("Library")
+                visible: !App.mobile || !root.showsJellyfin
+                title: qsTr("Spotify Library")
                 symbol: "library_music"
 
                 StatusRow {
                     label: qsTr("Status")
                     value: qsTranslate("SpotifySession", Session.libraryStatus)
-                    good: Session.libraryConnected && !Session.libraryNeedsAuthorizationUpgrade
+                    good: Session.spotifyLibraryConnected && !Session.libraryNeedsAuthorizationUpgrade
                 }
                 OutlinedTextField {
                     x: 8
@@ -693,26 +1074,28 @@ Item {
                     TextButton {
                         variant: TextButton.Tonal
                         symbol: "library_music"
-                        text: Session.libraryConnected ? qsTr("Reconnect Library") : qsTr("Connect Library")
+                        text: Session.spotifyLibraryConnected ? qsTr("Reconnect Library") : qsTr("Connect Library")
                         enabled: Session.libraryClientId.trim().length > 0 && !Session.loginInProgress
                         onClicked: Session.beginLibraryLogin()
                     }
                 }
                 NoteText {
                     text: Session.libraryNeedsAuthorizationUpgrade
-                          ? qsTr("reconnect once to let Swiftify edit playlists and save songs")
+                          ? qsTr("reconnect once to let Swift edit playlists and save songs")
+                          : App.mobile ? qsTr("Playlists, favourites and search come through your own Spotify app.")
                           : qsTr("your playlists, saved songs and search come through the Spotify app whose Client ID is above.")
                 }
             }
 
             ContentSection {
-                title: qsTr("Playback")
+                visible: !App.mobile || !root.showsJellyfin
+                title: qsTr("Spotify Playback")
                 symbol: "play_circle"
 
                 StatusRow {
                     label: qsTr("Status")
-                    value: Session.connected ? qsTr("Connected") : qsTr("Not connected")
-                    good: Session.connected
+                    value: Session.spotifyConnected ? qsTr("Connected") : qsTr("Not connected")
+                    good: Session.spotifyConnected
                 }
                 Flow {
                     x: 8
@@ -723,13 +1106,14 @@ Item {
                     TextButton {
                         variant: TextButton.Tonal
                         symbol: "play_circle"
-                        text: Session.connected ? qsTr("Reconnect Playback") : qsTr("Connect Playback")
+                        text: Session.spotifyConnected ? qsTr("Reconnect Playback") : qsTr("Connect Playback")
                         enabled: !Session.loginInProgress
                         onClicked: Session.beginPlaybackLogin()
                     }
                 }
                 NoteText {
-                    text: qsTr("playing music needs a Spotify Premium login of its own, separate from the librarys")
+                    text: App.mobile ? qsTr("Playing needs a second login with a Premium account.")
+                                     : qsTr("playing music needs a Spotify Premium login of its own, separate from the librarys")
                 }
             }
         }
@@ -738,6 +1122,69 @@ Item {
             visible: root.page === 7
 
             ContentSection {
+                visible: App.mobile
+                title: qsTr("Updates")
+                symbol: "system_update"
+
+                NoteText {
+                    objectName: "updateStatus"
+                    text: Updater.state === Updater.Checking ? qsTr("Looking for a newer version…")
+                        : Updater.state === Updater.Downloading ? qsTr("Downloading… %1%").arg(Math.round(Updater.progress * 100))
+                        : Updater.state === Updater.Installing ? qsTr("Android asks before it installs. Swift closes for that, so open it again afterwards.")
+                        : Updater.failure === Updater.CheckFailed ? qsTr("Could not look for updates. Check your connection and try again.")
+                        : Updater.failure === Updater.DownloadFailed ? qsTr("The download did not arrive. Check your connection and try again.")
+                        : Updater.failure === Updater.InstallFailed ? qsTr("Android could not install it. Check that there is enough free space and try again.")
+                        : Updater.version.length > 0 ? qsTr("Swift %1 is here").arg(Updater.version)
+                        : isNaN(Updater.checkedAt.getTime()) ? qsTr("Swift looks for updates every two hours while it is open.")
+                        : qsTr("This is the newest version. Last checked at %1.").arg(Qt.formatTime(Updater.checkedAt, "hh:mm"))
+                }
+                Flow {
+                    x: 8
+                    width: parent.width - 16
+                    topPadding: 4
+                    bottomPadding: 8
+
+                    TextButton {
+                        objectName: "updateButton"
+                        variant: Updater.version.length > 0 ? TextButton.Filled : TextButton.Tonal
+                        symbol: Updater.version.length > 0 ? "download" : "refresh"
+                        text: Updater.version.length > 0 ? qsTr("Update") : qsTr("Check for Updates")
+                        enabled: Updater.state === Updater.Idle || Updater.state === Updater.Available
+                        onClicked: Updater.version.length > 0 ? Updater.install() : Updater.check()
+                    }
+                }
+            }
+
+            ContentSection {
+                visible: App.mobile
+                title: qsTr("Tips")
+                symbol: "lightbulb"
+
+                ConfigSwitch {
+                    objectName: "tipsSwitch"
+                    text: qsTr("Explain new parts as I open them")
+                    checked: Settings.tipsEnabled
+                    onToggledTo: (checked) => Settings.tipsEnabled = checked
+                }
+                Flow {
+                    x: 8
+                    width: parent.width - 16
+                    topPadding: 4
+                    bottomPadding: 8
+
+                    TextButton {
+                        objectName: "tipsAgain"
+                        variant: TextButton.Tonal
+                        symbol: "replay"
+                        text: qsTr("Show All Tips Again")
+                        enabled: Settings.seenTips.length > 0
+                        onClicked: Tour.restart()
+                    }
+                }
+            }
+
+            ContentSection {
+                visible: !App.mobile || about.revealed || Settings.debuggingEnabled
                 title: qsTr("Debugging")
                 symbol: "bug_report"
 
@@ -774,6 +1221,7 @@ Item {
                 property bool revealed: false
 
                 title: qsTr("About")
+                titled: false
                 symbol: "info"
 
                 Row {
@@ -793,7 +1241,7 @@ Item {
                             anchors.centerIn: parent
                             width: 46
                             height: 46
-                            source: "qrc:/qt/qml/Swiftify/resources/swiftify-icon.png"
+                            source: "qrc:/qt/qml/Swift/resources/swift-icon.png"
                             sourceSize: Qt.size(96, 96)
                             smooth: true
                             mipmap: true
@@ -805,7 +1253,7 @@ Item {
                         spacing: 2
 
                         StyledText {
-                            text: "Swiftify " + App.version
+                            text: "Swift " + App.version
                             font.weight: Font.Medium
 
                             TapHandler {
@@ -816,7 +1264,9 @@ Item {
                             }
                         }
                         StyledText {
-                            text: qsTr("developed by addenator, the best programmer on earth")
+                            width: Math.min(implicitWidth, about.width - 24 - 72 - 16 - 16)
+                            wrapMode: Text.Wrap
+                            text: qsTr("developed by quentino, the biggest genius on earth")
                             font.pixelSize: Appearance.fontSize.smaller
                             color: Appearance.colors.onSurfaceVariant
                         }

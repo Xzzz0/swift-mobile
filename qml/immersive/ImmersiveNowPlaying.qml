@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Effects
-import Swiftify
+import Swift
 
 // the immersive player's left side (FullscreenNowPlaying): the cover with its
 // glow, inside the ring visualizer when that is on, then the song, the seek
@@ -70,7 +70,7 @@ Item {
     component Control: TransportButton {
         anchors.verticalCenter: parent ? parent.verticalCenter : undefined
         scheme: root.scheme
-        size: root.compactHorizontal ? 36 : 40
+        size: root.compactHorizontal ? 36 : App.mobile ? 48 : 40
         iconSize: 24
         fillWhenToggled: false
         iconColor: toggled ? root.scheme.primary : "white"
@@ -301,7 +301,7 @@ Item {
                 id: transport
                 objectName: "immersiveTransport"
                 anchors.horizontalCenter: parent.horizontalCenter
-                spacing: root.compactHorizontal ? Math.max(8, Math.min(28, (details.width - 196) / 4)) : 28
+                spacing: root.compactHorizontal ? Math.max(8, Math.min(28, (details.width - 196) / 4)) : App.mobile ? 14 : 28
 
 
                 Control {
@@ -329,7 +329,7 @@ Item {
                 // one while music plays, in white here
                 Item {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: root.compactHorizontal ? 52 : 60
+                    width: root.compactHorizontal ? 52 : App.mobile ? 72 : 60
                     height: width
 
                     SoftShadow {
@@ -375,6 +375,8 @@ Item {
             // the speaker mutes; the slider is locked while the sleep timer fades
             Row {
                 id: volume
+                // a phone has keys for it
+                visible: !App.mobile
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 10
 

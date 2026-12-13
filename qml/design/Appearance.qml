@@ -1,7 +1,7 @@
 pragma Singleton
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // design tokens, after end4's Appearance.qml: rounding, type, motion curves and
 // sizes. colours live in Theme (C++), which follows the system scheme.
@@ -89,16 +89,26 @@ QtObject {
 
     component Sizes: QtObject {
         final readonly property real elevationMargin: 10
-        final readonly property real pageMargin: 32
+        final readonly property real pageMargin: App.mobile ? 16 : 32
         final readonly property real sectionGap: 32
         final readonly property real shelfGap: 16
-        final readonly property real cardSize: 176
+        final readonly property real cardSize: App.mobile ? 160 : 176
         final readonly property real headerArtwork: 232
         final readonly property real artworkRadius: 12
         final readonly property real smallArtworkRadius: 7
         final readonly property real sideSheetWidth: 320
-        final readonly property real topBarHeight: 64
-        final readonly property real playerBarClearance: 120
+        final readonly property real topBarHeight: App.mobile ? 60 + UiState.safeTop : 64
+        final readonly property real playerBarClearance: App.mobile ? 176 : 120
+
+        /// a card in a grid `width` wide: on a phone two or more share the
+        /// whole width, where a desktop leaves what is over at the end
+        function gridCard(width: real): real {
+            if (!App.mobile) {
+                return cardSize
+            }
+            const columns = Math.max(1, Math.floor((width + shelfGap) / (150 + shelfGap)))
+            return Math.floor((width + shelfGap) / columns - shelfGap)
+        }
     }
     final readonly property Sizes sizes: Sizes {}
 }

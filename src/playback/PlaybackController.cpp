@@ -1,12 +1,16 @@
 #include "playback/PlaybackController.h"
+#include "app/Paths.h"
 
 #include "app/ErrorCenter.h"
 #include "app/Settings.h"
 #include "core/PlaybackCore.h"
 #include "spotify/SpotifySession.h"
 #include "playback/PlaybackState.h"
+#include "playback/OnlineLyrics.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QLoggingCategory>
 #include <QQmlEngine>
 #include <QRandomGenerator>
@@ -19,9 +23,9 @@
 #include <iterator>
 #include <utility>
 
-namespace swiftify {
+namespace swift {
 
-Q_LOGGING_CATEGORY(lcPlayer, "swiftify.player")
+Q_LOGGING_CATEGORY(lcPlayer, "swift.player")
 
 namespace {
 
@@ -57,7 +61,13 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     m_sleepTimer.setInterval(250);
     connect(&m_sleepTimer, &QTimer::timeout, this, &PlaybackController::sleepTimerTick);
 
-    const double storedVolume = std::clamp(m_settings->value(kVolumeKey, 0.75).toDouble(), 0.0, 1.0);
+#ifdef Q_OS_ANDROID
+    // the phone's own volume keys are the control there
+    constexpr double kInitialVolume = 1.0;
+#else
+    constexpr double kInitialVolume = 0.75;
+#endif
+    const double storedVolume = std::clamp(m_settings->value(kVolumeKey, kInitialVolume).toDouble(), 0.0, 1.0);
     m_volume = storedVolume;
     m_volumeBeforeMute = std::clamp(
         m_settings->value(kVolumeBeforeMuteKey, storedVolume > 0.01 ? storedVolume : 0.75).toDouble(), 0.01, 1.0);
@@ -72,6 +82,12 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     };
     m_visualizersEnabled = m_settings->anyVisualizerEnabled();
     connect(m_settings, &Settings::crossfadeEnabledChanged, this, [this] { preloadNextTrack(); });
+    connect(m_settings, &Settings::lyricsFolderChanged, this, [this] {
+        // a song left without lyrics may have them in the new folder
+        if (m_currentSong && !m_lyrics && !m_loadingLyrics) {
+            loadLyrics(*m_currentSong);
+        }
+    });
     connect(m_settings, &Settings::visualizersEnabledChanged, this, updateVisualizers);
     connect(m_settings, &Settings::playerBarVisualizerChanged, this, updateVisualizers);
     connect(m_settings, &Settings::trackListVisualizerChanged, this, updateVisualizers);
@@ -83,6 +99,14 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
         }
     });
     connect(m_session, &SpotifySession::loggedOut, this, &PlaybackController::reset);
+    // what is queued is the old source's: jellyfin plays no spotify song
+    connect(m_session, &SpotifySession::sourceChanged, this, [this] {
+        try {
+            m_core->pause();
+        } catch (const SpotifyError &) {
+        }
+        reset();
+    });
 
     restorePlaybackState();
     m_checkpointTimer.setInterval(5000);
@@ -102,6 +126,8 @@ PlaybackController::PlaybackController(PlaybackCore *core, SpotifySession *sessi
     connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, &PlaybackController::savePlaybackState);
     connect(m_core, &PlaybackCore::remoteTrackStarted, this, &PlaybackController::adoptRemoteSong);
     connect(m_core, &PlaybackCore::remotePlayingChanged, this, &PlaybackController::followRemotePlaying);
+    connect(m_core, &PlaybackCore::remoteVolumeChanged, this, &PlaybackController::followRemoteVolume);
+    connect(m_core, &PlaybackCore::remoteEnded, this, &PlaybackController::endRemote);
 }
 
 PlaybackController::~PlaybackController()
@@ -191,7 +217,7 @@ void PlaybackController::adoptRemoteSong(const Song &song)
     // a song restored from the last run, waiting for play, is not what plays
     m_restoredPlayback = false;
     m_resumePositionMs = 0;
-    // what comes next is up to whoever started it; swiftify's own up next
+    // what comes next is up to whoever started it; swift's own up next
     // would only be wrong about it
     m_queue = {song};
     m_shuffledQueue = {song};
@@ -214,6 +240,20 @@ void PlaybackController::followRemotePlaying(bool playing)
     }
     setStatus(playing ? QStringLiteral("Playing") : QStringLiteral("Paused"));
     setPlaying(playing);
+    syncMediaSession();
+}
+
+void PlaybackController::endRemote()
+{
+    if (!m_remote) {
+        return;
+    }
+    m_remote = false;
+    // the song stays, and play starts it here from where it had got to
+    m_playbackNeedsLoad = m_currentSong.has_value();
+    m_resumePositionMs = m_livePositionMs;
+    setStatus(QStringLiteral("Paused"));
+    setPlaying(false);
     syncMediaSession();
 }
 
@@ -453,11 +493,15 @@ void PlaybackController::queueDidChange()
 
 void PlaybackController::preloadNextTrack()
 {
-    if (!m_playing || !m_currentSong || m_currentSong->isLocalFile()) {
+    if (!m_playing || !m_currentSong) {
         return;
     }
     const std::optional<Song> next = m_repeatMode == RepeatMode::One ? m_currentSong : upcomingSong();
-    if (!next || next->isLocalFile()) {
+    // a jellyfin song is fetched ahead into its cache, whatever plays now
+    if (next && next->isJellyfin() && m_session->jellyfin()) {
+        m_session->jellyfin()->prefetch(*next);
+    }
+    if (m_currentSong->playsAsFile() || !next || next->playsAsFile()) {
         return;
     }
     try {
@@ -509,15 +553,50 @@ void PlaybackController::playLoadingTest()
 {
     Song song;
     song.name = QStringLiteral("Loading Test");
-    song.artists = QStringLiteral("Swiftify");
+    song.artists = QStringLiteral("Swift");
     song.albumName = QStringLiteral("Debugging");
     song.uri = QString::fromLatin1(kLoadingTestUri);
     song.durationMs = 180'000;
     beginPlayback(song, {song}, false);
 }
 
+bool PlaybackController::playThroughRemote(const Song &song, const QList<Song> &queue)
+{
+    // spotify can't play a file of the person's own or a jellyfin song, nor
+    // load one in a queue
+    if (!m_remote || song.playsAsFile()) {
+        return false;
+    }
+    QStringList uris;
+    int index = -1;
+    for (const Song &item : queue) {
+        if (item.isSameInstance(song)) {
+            index = int(uris.size());
+        }
+        if (!item.playsAsFile()) {
+            uris << item.uri;
+        }
+    }
+    if (index < 0) {
+        uris = {song.uri};
+        index = 0;
+    }
+    // a whole library is more than a load request should carry
+    constexpr int kMostTracks = 500;
+    if (uris.size() > kMostTracks) {
+        const int first = std::clamp(index - 50, 0, int(uris.size()) - kMostTracks);
+        uris = uris.mid(first, kMostTracks);
+        index -= first;
+    }
+    return m_core->playOnRemote(uris, index, m_shuffle, m_repeatMode == RepeatMode::All,
+                                m_repeatMode == RepeatMode::One);
+}
+
 void PlaybackController::beginPlayback(const Song &song, const QList<Song> &queue, bool fromSearch)
 {
+    if (playThroughRemote(song, queue)) {
+        return;
+    }
     const bool inQueue = std::any_of(queue.begin(), queue.end(), [&](const Song &item) { return item.isSameInstance(song); });
     m_queue = inQueue ? queue : QList<Song> {song};
     m_history.clear();
@@ -663,13 +742,16 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
             m_audioOutputNeedsRestart = false;
         }
 
-        if (song.isLocalFile()) {
+        if (song.playsAsFile()) {
+            const QString path = co_await filePath(song);
+            // a jellyfin song may have taken a while to arrive
+            throwIfCancelled(token);
             // the core gives up on a request that something newer replaced:
             // another song, or the session reconnecting. this song is still
             // the one wanted, unless the request was withdrawn
             bool retry = false;
             try {
-                co_await m_core->playFile(song.localPath());
+                co_await m_core->playFile(path);
             } catch (const SpotifyError &error) {
                 if (error.kind() != SpotifyError::Kind::Superseded) {
                     throw;
@@ -678,7 +760,7 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
             }
             if (retry) {
                 throwIfCancelled(token);
-                co_await m_core->playFile(song.localPath());
+                co_await m_core->playFile(path);
             }
         } else {
             co_await m_session->ensureFreshPlaybackConnection();
@@ -760,6 +842,17 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
         syncMediaSession();
     }
     m_playbackRequest.finish(token);
+}
+
+QCoro::Task<QString> PlaybackController::filePath(Song song)
+{
+    if (song.isLocalFile()) {
+        co_return song.localPath();
+    }
+    if (!m_session->jellyfin()) {
+        throw SpotifyError(SpotifyError::Kind::Session, QStringLiteral("Sign in to Jellyfin in Settings to play this song."));
+    }
+    co_return co_await m_session->jellyfin()->fileFor(song);
 }
 
 void PlaybackController::togglePlayback()
@@ -862,6 +955,7 @@ void PlaybackController::invalidateAudioOutput()
     } catch (const SpotifyError &) {
     }
     syncMediaSession();
+    emit audioOutputLost();
 }
 
 void PlaybackController::prepareForSleep()
@@ -888,8 +982,8 @@ QCoro::Task<> PlaybackController::restartAudioOutput(CancelToken token)
         throwIfCancelled(token);
         m_audioOutputNeedsRestart = false;
 
-        if (song.isLocalFile()) {
-            co_await m_core->playFile(song.localPath());
+        if (song.playsAsFile()) {
+            co_await m_core->playFile(co_await filePath(song));
         } else {
             // reconnect now instead of waiting for a dead session to time out
             co_await m_session->ensureFreshPlaybackConnection(true);
@@ -1052,6 +1146,22 @@ void PlaybackController::setVolume(double requested)
         reportError(QStringLiteral("Changing volume"), error.message());
         return;
     }
+    storeVolume(volume);
+}
+
+void PlaybackController::followRemoteVolume(double requested)
+{
+    if (!std::isfinite(requested)) {
+        return;
+    }
+    const double volume = std::clamp(requested, 0.0, 1.0);
+    if (volume != m_volume) {
+        storeVolume(volume);
+    }
+}
+
+void PlaybackController::storeVolume(double volume)
+{
     m_volume = volume;
     m_settings->setValue(kVolumeKey, volume);
     if (volume > 0.01) {
@@ -1136,7 +1246,7 @@ void PlaybackController::pollPlayback()
     }
     syncPositionAndDuration();
     if (m_playing && !m_crossfadeStarted && m_settings->crossfadeEnabled() && m_currentSong
-        && !m_currentSong->isLocalFile() && m_durationMs > 0) {
+        && !m_currentSong->playsAsFile() && m_durationMs > 0) {
         std::optional<Song> next;
         bool recordHistory = true;
         if (m_repeatMode == RepeatMode::One) {
@@ -1145,7 +1255,7 @@ void PlaybackController::pollPlayback()
         } else {
             next = upcomingSong();
         }
-        if (next && !next->isLocalFile()) {
+        if (next && !next->playsAsFile()) {
             quint32 duration = quint32(m_settings->crossfadeDurationSeconds() * 1000);
             duration = std::min(duration, m_durationMs / 2);
             if (next->durationMs > 0) {
@@ -1249,18 +1359,31 @@ void PlaybackController::loadLyrics(const Song &song)
 QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
 {
     std::optional<Lyrics> lyrics;
-    if (song.uri == QLatin1StringView(kLoadingTestUri)) {
-        // nothing to ask anyone for
-    } else if (song.isLocalFile()) {
-        // spotify has nothing for a file of the person's own; a .lrc kept
-        // beside it does
-        lyrics = Lyrics::besideFile(song.localPath());
-    } else {
-        try {
-            lyrics = Lyrics::fromJson((co_await m_core->lyricsJson(song.uri)).toUtf8());
-        } catch (const Cancelled &) {
-            co_return;
-        } catch (const SpotifyError &) {
+    if (song.uri != QLatin1StringView(kLoadingTestUri)) {
+        // lyrics timed word by word come first, wherever they are; then
+        // those timed line by line: a .lrc beside the file, spotify's, and
+        // last the person's own in the lyrics folder
+        const QString trackId = song.isLocalFile() ? QString() : song.uri.section(u':', -1);
+        std::optional<Lyrics> kept = Lyrics::inFolder(m_settings->lyricsFolder(), trackId, song.artists, song.name);
+        if (song.isLocalFile()) {
+            // spotify has nothing for a file of the person's own
+            lyrics = Lyrics::besideFile(song.localPath());
+        } else if (song.isJellyfin()) {
+            // the server's own, read from the song's tags or an .lrc beside it
+            if (m_session->jellyfin() && (!kept || !kept->wordSynchronized)) {
+                lyrics = co_await m_session->jellyfin()->lyrics(song);
+            }
+        } else if (!kept || !kept->wordSynchronized) {
+            try {
+                lyrics = Lyrics::fromJson((co_await m_core->lyricsJson(song.uri)).toUtf8());
+            } catch (const Cancelled &) {
+                co_return;
+            } catch (const SpotifyError &) {
+            }
+        }
+        if (kept && (!lyrics || (kept->wordSynchronized && !lyrics->wordSynchronized)
+                     || (kept->synchronized && !lyrics->synchronized))) {
+            lyrics = std::move(kept);
         }
     }
     if (isCancelled(token) || !isCurrent(song)) {
@@ -1269,13 +1392,37 @@ QCoro::Task<> PlaybackController::runLoadLyrics(Song song, CancelToken token)
     m_loadingLyrics = false;
     if (lyrics) {
         m_lyrics = std::move(lyrics);
+        m_lyrics->tidy();
         m_lyricsModel->setLines(m_lyrics->lines);
     } else {
         m_lyricsMessage = kCatchphrase;
     }
-    m_lyricsRequest.finish(token);
     emit lyricsChanged();
     updateActiveLyricLine();
+
+    // what is shown now is timed line by line at best: the words may be timed
+    // online, and take its place when they are
+    if ((!m_lyrics || !m_lyrics->wordSynchronized) && m_settings->onlineWordLyrics()
+        && song.uri != QLatin1StringView(kLoadingTestUri)) {
+        std::optional<Lyrics> online = co_await OnlineLyrics::wordByWord(song.artists, song.name, song.durationMs);
+        if (isCancelled(token) || !isCurrent(song)) {
+            co_return;
+        }
+        if (online) {
+            // netease may have timed another master of the song; the lines
+            // shown until now were timed for this one
+            if (m_lyrics) {
+                online->alignTo(*m_lyrics);
+            }
+            m_lyrics = std::move(online);
+            m_lyrics->tidy();
+            m_lyricsModel->setLines(m_lyrics->lines);
+            m_lyricsMessage.clear();
+            emit lyricsChanged();
+            updateActiveLyricLine();
+        }
+    }
+    m_lyricsRequest.finish(token);
 }
 
 void PlaybackController::updateActiveLyricLine()
@@ -1294,6 +1441,31 @@ void PlaybackController::seekToLyricLine(int index)
         return;
     }
     seek(int(m_lyrics->lines.at(index).startTimeMs));
+}
+
+bool PlaybackController::addLyricsFile(const Song &song, const QUrl &file)
+{
+    const QString folder = m_settings->lyricsFolder();
+    QFile source(paths::pickedFile(file));
+    if (folder.isEmpty() || !song.isValid() || source.size() >= 512 * 1024 || !source.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const QByteArray contents = source.readAll();
+    if (!Lyrics::fromLrc(QString::fromUtf8(contents))) {
+        return false;
+    }
+    // written out rather than copied: a file of the same name is replaced,
+    // and one that is already in the folder may be picked
+    QDir().mkpath(folder);
+    QFile target(QDir(folder).filePath(Lyrics::fileNameFor(song.artists, song.name)));
+    if (!target.open(QIODevice::WriteOnly | QIODevice::Truncate) || target.write(contents) != contents.size()) {
+        return false;
+    }
+    target.close();
+    if (isCurrent(song) || (m_currentSong && m_currentSong->uri == song.uri)) {
+        loadLyrics(*m_currentSong);
+    }
+    return true;
 }
 
 void PlaybackController::setShowingLyrics(bool showing)
@@ -1447,4 +1619,4 @@ void PlaybackController::reset()
     syncMediaSession();
 }
 
-} // namespace swiftify
+} // namespace swift

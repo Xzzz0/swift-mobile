@@ -14,8 +14,10 @@
 #include "spotify/CredentialStore.h"
 #include "spotify/SpotifySession.h"
 #include "theme/PlayerStyle.h"
+#include "jam/JamSession.h"
 #include "theme/Theme.h"
 #include "system/DiscordPresence.h"
+#include "update/Updater.h"
 
 #include <QCoreApplication>
 #include <QImage>
@@ -32,18 +34,19 @@
 
 #include <memory>
 
-namespace swiftify::testing {
+namespace swift::testing {
 
 /// everything main() builds, around a core that plays nothing
 struct ViewRig {
     QTemporaryDir directory;
-    Settings settings {directory.filePath(QStringLiteral("swiftify.conf"))};
+    Settings settings {directory.filePath(QStringLiteral("swift.conf"))};
     Theme theme {&settings};
     ErrorCenter errors {nullptr};
     MemoryCredentialStore credentials;
     QNetworkAccessManager network;
     FakeCore core;
     SpotifySession session {&core, &credentials, &network, &errors};
+    JellyfinClient jellyfin {&credentials, &network, &settings, &errors};
     PlaybackController player {&core, &session, &settings, &errors};
     DiscordPresence discord {&player, &settings};
     LibraryStore library {&session, &settings, &errors};
@@ -52,7 +55,10 @@ struct ViewRig {
     AppController app {nullptr};
     ArtworkCache artwork {&network};
     PlayerStyle style {&player, &theme, &artwork};
+    JamSession jam {&session};
     SpectrumSource spectrum {&core, &player};
+    /// asks nobody until a test points it somewhere
+    Updater updater {&network, QStringLiteral("1.0.0"), directory.filePath(QStringLiteral("update")), QUrl()};
     QQmlEngine engine;
 
     static constexpr QSize kSize {1280, 780};
@@ -71,6 +77,9 @@ struct ViewRig {
         engine.addImageProvider(QStringLiteral("art"), new ArtworkImageProvider);
         library.attachPlayer(&player);
         library.attachLocalFiles(&localFiles);
+        session.attachJellyfin(&jellyfin);
+        jellyfin.attachPlayer(&player);
+        jellyfin.setCacheDirectory(directory.filePath(QStringLiteral("jellyfin")));
         window->resize(kSize);
         gpu = control->initialize() && attachTexture();
         if (!gpu) {
@@ -169,7 +178,7 @@ struct ViewRig {
     std::unique_ptr<QQuickItem> show(const QString &type)
     {
         QQmlComponent component(&engine);
-        component.loadFromModule("Swiftify", type);
+        component.loadFromModule("Swift", type);
         std::unique_ptr<QObject> object(component.create());
         if (!object) {
             qWarning().noquote() << component.errorString();
@@ -196,4 +205,4 @@ struct ViewRig {
     QImage frame;
 };
 
-} // namespace swiftify::testing
+} // namespace swift::testing

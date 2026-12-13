@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // text that scrolls horizontally when its contents overflow the available
 // width instead of cutting off or eliding. when it fits, it remains still and
@@ -59,6 +59,7 @@ Item {
 
     Item {
         id: slider
+        objectName: "scrollingSlider"
         height: root.height > 0 ? root.height : root.textHeight
         width: Math.max(root.width, root.textWidth * 2 + root.spacing)
 
@@ -127,6 +128,9 @@ Item {
         }
     }
 
+    // the width as well as the text: the size or the font can change what
+    // the same title measures, and it would stay centred for the old width
+    onTextWidthChanged: resetPosition()
     onTextChanged: resetPosition()
     onWidthChanged: resetPosition()
     onShouldScrollChanged: resetPosition()

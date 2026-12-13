@@ -1,13 +1,19 @@
 pragma Singleton
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // what the window shows, as opposed to what the player and library hold:
 // the immersive player, and requests for dialogs and the catchphrase pill
 // that any view may raise.
 QtObject {
     id: root
+
+    /// a phone's status bar and gesture strip, which the window reaches under
+    property real safeTop: 0
+    property real safeBottom: 0
+    /// how much of a phone's screen its keyboard covers
+    property real keyboardHeight: 0
 
     property bool immersiveOpen: false
 
@@ -121,6 +127,8 @@ QtObject {
     signal createLocalPlaylistRequested(var first)
     /// a music file of one's own, to edit what its tags say
     signal editLocalTrackRequested(song song)
+    /// an .lrc of the person's own, for a song spotify has no lyrics for
+    signal addLyricsFileRequested(song song)
     signal editPlaylistRequested()
     signal deletePlaylistRequested(playlist playlist)
     signal settingsRequested()
@@ -158,6 +166,10 @@ QtObject {
     property bool setupUnderway: false
     /// the setup shows rather than the library
     readonly property bool needsSetup: !Session.libraryConnected || (setupUnderway && !Session.connected)
+
+    /// which of "spotify" and "jellyfin" is being set up; "" asks which
+    property string setupService
+    onNeedsSetupChanged: if (!needsSetup) setupService = ""
 
     function followSetup() {
         if (!Session.evaluatingStoredLogin && !Session.libraryConnected) {

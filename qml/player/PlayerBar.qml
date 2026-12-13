@@ -1,27 +1,28 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Effects
-import Swiftify
+import Swift
 
 // the floating player (FloatingPlayerBar): transport, what is playing with its
 // seek line, and lyrics, queue and volume. its colours follow the cover.
 Item {
     id: root
 
-    // the app's theme, as the rest of the window is
-    property MaterialScheme scheme: Appearance.colors
+    // the playing cover's tones, as the immersive player has them, unless
+    // turned off in the settings; the theme's own with no cover
+    property MaterialScheme scheme: Settings.playerBarCoverColors ? PlayerStyle.scheme : Appearance.colors
     signal immersiveRequested()
 
     // Give the title useful space before the controls start colliding with it.
     readonly property bool compact: width < 560
     readonly property bool tiny: width < 400
-    readonly property real buttonSize: tiny ? 26 : (compact ? 28 : 32)
+    readonly property real buttonSize: App.mobile ? 42 : tiny ? 26 : (compact ? 28 : 32)
     readonly property real innerGap: tiny ? 6 : (compact ? 8 : 14)
     readonly property bool titleFits: nowPlaying.width - artwork.width - 8 >= 48
     readonly property bool showsMeter: !compact && Settings.visualizersEnabled && Settings.playerBarVisualizer && Player.hasSong
     property bool progressExpanded: seek.expanded
 
-    implicitHeight: tiny ? 56 : 64
+    implicitHeight: tiny && !App.mobile ? 56 : 64
     opacity: Window.active ? 1 : 0.82
 
     Behavior on opacity {
@@ -57,13 +58,15 @@ Item {
     Row {
         id: transport
         objectName: "playerTransport"
-        anchors.left: parent.left
-        anchors.leftMargin: root.compact ? 8 : 12
+        // on a phone the cover comes first and the buttons lie by the thumb
+        anchors.left: App.mobile ? undefined : parent.left
+        anchors.right: App.mobile ? parent.right : undefined
+        anchors.margins: root.compact ? 8 : 12
         anchors.verticalCenter: parent.verticalCenter
         spacing: root.tiny ? 0 : 4
 
         TransportButton {
-            visible: !root.tiny
+            visible: !root.tiny && !App.mobile
             anchors.verticalCenter: parent.verticalCenter
             scheme: root.scheme
             effect: TransportButton.Bounce
@@ -77,6 +80,7 @@ Item {
             onClicked: Player.toggleShuffle()
         }
         TransportButton {
+            visible: !App.mobile
             anchors.verticalCenter: parent.verticalCenter
             scheme: root.scheme
             effect: TransportButton.NudgeLeft
@@ -94,7 +98,7 @@ Item {
 
         PlayButton {
             anchors.verticalCenter: parent.verticalCenter
-            implicitWidth: root.tiny ? 36 : (root.compact ? 40 : 44)
+            implicitWidth: App.mobile ? 44 : root.tiny ? 36 : (root.compact ? 40 : 44)
             implicitHeight: implicitWidth
             enabled: Player.hasSong
             color: root.scheme.primary
@@ -122,7 +126,7 @@ Item {
             scheme: root.scheme
             effect: TransportButton.Bounce
             symbol: Player.repeatMode === Player.RepeatMode.One ? "repeat_one" : "repeat"
-            visible: !root.tiny
+            visible: !root.tiny && !App.mobile
             toggledShape: Player.repeatMode === Player.RepeatMode.One ? "cookie4" : "cookie6"
             size: root.buttonSize
             iconSize: root.tiny ? 18 : 20
@@ -137,12 +141,19 @@ Item {
     Item {
         id: nowPlaying
         objectName: "playerNowPlaying"
-        anchors.left: transport.right
+        anchors.left: App.mobile ? parent.left : transport.right
         anchors.leftMargin: root.innerGap
-        anchors.right: utilities.left
+        anchors.right: App.mobile ? transport.left : utilities.left
         anchors.rightMargin: root.innerGap
         anchors.top: parent.top
         anchors.bottom: parent.bottom
+
+        // a finger anywhere on the song opens it; the seek line is for looks
+        // here, too thin to hit and too easily hit by mistake
+        TapHandler {
+            enabled: App.mobile
+            onTapped: if (Player.hasSong) root.immersiveRequested()
+        }
 
         // the cover: grows on hover and opens the immersive player
         Item {
@@ -150,7 +161,7 @@ Item {
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             anchors.verticalCenterOffset: -4
-            width: root.tiny ? 30 : 40
+            width: root.tiny && !App.mobile ? 30 : 40
             height: width
             z: 2
             scale: artHover.hovered ? 1.12 : 1
@@ -226,6 +237,7 @@ Item {
                 cursorShape: Player.hasSong ? Qt.PointingHandCursor : Qt.ArrowCursor
             }
             TapHandler {
+                enabled: !App.mobile
                 acceptedButtons: Qt.LeftButton
                 acceptedModifiers: Qt.NoModifier
                 onTapped: if (Player.hasSong) root.immersiveRequested()
@@ -236,6 +248,8 @@ Item {
                 onTapped: if (Player.hasSong) UiState.showCatchphrase("")
             }
             TapHandler {
+                // a finger has no buttons, and would count as any of them
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 acceptedButtons: Qt.RightButton
                 onTapped: artMenu.popupHere()
             }
@@ -357,6 +371,7 @@ Item {
         // a song stay clickable
         SeekBar {
             id: seek
+            enabled: !App.mobile && Player.hasSong && durationMs > 0
 
             // hovered, the line springs up out of the bar and bounces back
             // down when the pointer leaves
@@ -419,6 +434,7 @@ Item {
     Row {
         id: utilities
         objectName: "playerUtilities"
+        visible: !App.mobile
         anchors.right: parent.right
         anchors.rightMargin: root.compact ? 8 : 12
         anchors.verticalCenter: parent.verticalCenter

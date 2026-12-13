@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // cover art: decoded at about the size shown, clipped by a shader rather
 // than a layer, over a procedural record sleeve until it arrives. with
@@ -152,7 +152,7 @@ Item {
             anchors.fill: parent
             visible: false
             asynchronous: true
-            source: root.artworkUrl("swiftify-cover:/" + (Theme.dark ? "dark" : "light")
+            source: root.artworkUrl("swift-cover:/" + (Theme.dark ? "dark" : "light")
                                     + "?key=" + encodeURIComponent(root.fallbackKey))
             sourceSize: Qt.size(root.pixelSize, root.pixelSize)
         }

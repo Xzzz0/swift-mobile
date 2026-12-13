@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Templates as T
-import Swiftify
+import Swift
 
 // one song in a list (SongListRow): number or play glyph, artwork, title and
 // artists, the star and more buttons, and the time. hovered, the card grows
@@ -12,7 +12,7 @@ T.AbstractButton {
     required property int index
     required property song song
     property SongListModel songs
-    property bool showsNumber: true
+    property bool showsNumber: !App.mobile
     property bool fromSearch: false
     property bool allowsPlaylistRemoval: false
 
@@ -36,10 +36,11 @@ T.AbstractButton {
     }
     // the row's card starts at the page margin and keeps its content clear
     // of its rounded edge
-    leftPadding: 14
-    rightPadding: 14
+    leftPadding: App.mobile ? 6 : 14
+    rightPadding: App.mobile ? 2 : 14
 
     onClicked: Player.playFromModel(songs, index, fromSearch)
+    onPressAndHold: if (App.mobile) SongMenus.open(root.song, root.allowsPlaylistRemoval)
 
     background: Rectangle {
         radius: 8
@@ -222,9 +223,11 @@ T.AbstractButton {
             id: duration
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            width: root.song.durationMs > 0 ? 42 : 0
+            // a phone has no room for the time
+            readonly property bool shown: root.song.durationMs > 0 && !App.mobile
+            width: shown ? 42 : 0
             horizontalAlignment: Text.AlignRight
-            visible: root.song.durationMs > 0
+            visible: shown
             text: Format.playbackTime(root.song.durationMs)
             tabularNumbers: true
             font.pixelSize: Appearance.fontSize.smaller
@@ -235,7 +238,7 @@ T.AbstractButton {
         Row {
             id: actions
             anchors.right: parent.right
-            anchors.rightMargin: root.song.durationMs > 0 ? 54 : 0
+            anchors.rightMargin: duration.shown ? 54 : 0
             anchors.verticalCenter: parent.verticalCenter
             layoutDirection: Qt.RightToLeft
             spacing: 2
@@ -248,8 +251,8 @@ T.AbstractButton {
             IconButton {
                 anchors.verticalCenter: parent.verticalCenter
                 symbol: "more_horiz"
-                size: 28
-                iconSize: 18
+                size: App.mobile ? 38 : 28
+                iconSize: App.mobile ? 21 : 18
                 tooltip: qsTr("More")
                 onClicked: SongMenus.open(root.song, root.allowsPlaylistRemoval)
             }
@@ -261,8 +264,8 @@ T.AbstractButton {
                 visible: !root.song.isLocalFile
                 symbol: "star"
                 toggled: root.saved
-                size: 28
-                iconSize: 18
+                size: App.mobile ? 38 : 28
+                iconSize: App.mobile ? 21 : 18
                 iconColor: root.saved ? Appearance.colors.primary : Appearance.colors.onSurfaceVariant
                 onClicked: {
                     if (!root.saved) {
@@ -303,6 +306,8 @@ T.AbstractButton {
     }
 
     TapHandler {
+        // a finger has no buttons, and would count as any of them
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         acceptedButtons: Qt.RightButton
         onTapped: SongMenus.open(root.song, root.allowsPlaylistRemoval)
     }

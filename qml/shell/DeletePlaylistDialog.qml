@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 StyledDialog {
     id: root
@@ -16,6 +16,7 @@ StyledDialog {
 symbol: "delete"
 iconShape: "ghostish"
     body: playlist.isLocal ? qsTr("This deletes the playlist from this computer. Its music files stay where they are.")
+                           : Jellyfin.active ? qsTr("This deletes the playlist on your Jellyfin server.")
                            : qsTr("This removes the playlist from your Spotify library.")
 
     buttons: [

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Async.h"
+#include "jellyfin/JellyfinClient.h"
 #include "spotify/CredentialStore.h"
 #include "spotify/OAuthFlow.h"
 #include "spotify/SpotifyError.h"
@@ -20,7 +21,7 @@
 class QQmlEngine;
 class QJSEngine;
 
-namespace swiftify {
+namespace swift {
 
 class ErrorCenter;
 class PlaybackCore;
@@ -48,6 +49,11 @@ signals:
 /// a login spotify revoked all the same is signed in again on its own: the
 /// login page opens in the background, and spotify, already approved and
 /// signed in, answers at once. only if it does not is anyone asked.
+///
+/// while jellyfin is the source in use (JellyfinClient::isActive), the
+/// library half answers for it instead: connected means signed in there,
+/// webApi() is its library and the token handed out is its token. both
+/// spotify logins stay as they are underneath, for switching back.
 class SpotifySession : public QObject {
     Q_OBJECT
     QML_NAMED_ELEMENT(Session)
@@ -57,6 +63,10 @@ class SpotifySession : public QObject {
     Q_PROPERTY(QString libraryStatus READ libraryStatus NOTIFY libraryStatusChanged FINAL)
     Q_PROPERTY(bool connected READ isConnected NOTIFY connectedChanged FINAL)
     Q_PROPERTY(bool libraryConnected READ isLibraryConnected NOTIFY libraryConnectedChanged FINAL)
+    /// spotify's own two logins, whichever source is in use: what the
+    /// settings and the setup show for spotify
+    Q_PROPERTY(bool spotifyConnected READ isSpotifyConnected NOTIFY connectedChanged FINAL)
+    Q_PROPERTY(bool spotifyLibraryConnected READ isSpotifyLibraryConnected NOTIFY libraryConnectedChanged FINAL)
     Q_PROPERTY(bool libraryNeedsAuthorizationUpgrade READ libraryNeedsAuthorizationUpgrade NOTIFY libraryConnectedChanged FINAL)
     Q_PROPERTY(bool hasFullLibraryAccess READ hasFullLibraryAccess NOTIFY libraryConnectedChanged FINAL)
     Q_PROPERTY(bool hasLibraryToken READ hasLibraryToken NOTIFY libraryConnectedChanged FINAL)
@@ -79,12 +89,21 @@ public:
 
     QString status() const { return m_status; }
     QString libraryStatus() const { return m_libraryStatus; }
-    bool isConnected() const { return m_connected; }
-    bool isLibraryConnected() const { return m_libraryConnected; }
-    bool libraryNeedsAuthorizationUpgrade() const { return m_libraryNeedsUpgrade; }
-    bool hasFullLibraryAccess() const { return m_libraryConnected && !m_libraryNeedsUpgrade; }
-    bool hasLibraryToken() const { return !m_libraryAccessToken.isEmpty(); }
-    bool hasLibraryRefreshToken() const { return !m_libraryRefreshToken.isEmpty(); }
+    /// jellyfin is where the library and the songs come from
+    bool usesJellyfin() const { return m_jellyfin && m_jellyfin->isActive(); }
+    JellyfinClient *jellyfin() const { return m_jellyfin; }
+    /// the other place music comes from. its saved login is read with
+    /// spotify's, and it takes the library's place while it is the source
+    void attachJellyfin(JellyfinClient *jellyfin);
+
+    bool isConnected() const { return usesJellyfin() ? m_jellyfin->isConnected() : m_connected; }
+    bool isLibraryConnected() const { return usesJellyfin() ? m_jellyfin->isConnected() : m_libraryConnected; }
+    bool isSpotifyConnected() const { return m_connected; }
+    bool isSpotifyLibraryConnected() const { return m_libraryConnected; }
+    bool libraryNeedsAuthorizationUpgrade() const { return !usesJellyfin() && m_libraryNeedsUpgrade; }
+    bool hasFullLibraryAccess() const { return isLibraryConnected() && !libraryNeedsAuthorizationUpgrade(); }
+    bool hasLibraryToken() const { return usesJellyfin() ? m_jellyfin->isConnected() : !m_libraryAccessToken.isEmpty(); }
+    bool hasLibraryRefreshToken() const { return usesJellyfin() || !m_libraryRefreshToken.isEmpty(); }
     bool isEvaluatingStoredLogin() const { return m_evaluatingStoredLogin; }
     QString libraryClientId() const { return m_libraryClientId; }
     void setLibraryClientId(const QString &clientId);
@@ -122,10 +141,12 @@ public:
 
     // for the rest of the app ---------------------------------------------------
 
-    WebApi &webApi() { return m_webApi; }
+    /// the library in use: spotify's web api, or the jellyfin server
+    WebApi &webApi() { return usesJellyfin() ? static_cast<WebApi &>(m_jellyfin->api()) : m_webApi; }
     PlaybackCore *core() const { return m_core; }
     /// bumped by a logout. work started before one must not touch what came after.
-    quint64 generation() const { return m_generation; }
+    /// and by a change of source: what one library answered is not the other's
+    quint64 generation() const { return m_generation + m_sourceChanges; }
     void throwIfStale(quint64 generation) const
     {
         if (generation != m_generation) {
@@ -134,7 +155,8 @@ public:
     }
 
     /// runs `operation` with a current library token, refreshing it first when
-    /// it is about to expire and once more if spotify answers 401.
+    /// it is about to expire and once more if spotify answers 401. jellyfin's
+    /// token does not expire: one the server refuses ends that login.
     template <typename T>
     QCoro::Task<T> withLibraryAccessToken(std::function<QCoro::Task<T>(QString)> operation);
 
@@ -162,6 +184,12 @@ signals:
     void playbackConnected();
     /// the core was replaced and every login forgotten. reset everything.
     void loggedOut();
+    /// the library and the songs now come from the other place (spotify or
+    /// jellyfin): what was loaded and what was queued belong to the old one
+    void sourceChanged();
+    /// the library in use is another one: after sourceChanged, and when
+    /// someone signs in to jellyfin while it is the source
+    void libraryReplaced();
     /// every login asked to be kept has been written
     void credentialsSaved();
 
@@ -209,6 +237,8 @@ private:
     ErrorCenter *m_errors;
     OAuthFlow m_oauth;
     WebApi m_webApi;
+    JellyfinClient *m_jellyfin = nullptr;
+    quint64 m_sourceChanges = 0;
     std::function<QCoro::Task<>()> m_loadInitialLibrary;
 
     quint64 m_generation = 0;
@@ -260,6 +290,36 @@ template <typename T>
 QCoro::Task<T> SpotifySession::withLibraryAccessToken(std::function<QCoro::Task<T>(QString)> operation)
 {
     const quint64 generation = m_generation;
+    const quint64 source = m_sourceChanges;
+    if (usesJellyfin()) {
+        // one place for what any answer means for the login: refused, unreachable, fine
+        JellyfinClient *jellyfin = m_jellyfin;
+        std::optional<SpotifyError> failure;
+        try {
+            if constexpr (std::is_void_v<T>) {
+                co_await operation(jellyfin->accessToken());
+                jellyfin->noteAnswer(nullptr);
+                if (source != m_sourceChanges) {
+                    throw Cancelled();
+                }
+                co_return;
+            } else {
+                T value = co_await operation(jellyfin->accessToken());
+                jellyfin->noteAnswer(nullptr);
+                if (source != m_sourceChanges) {
+                    throw Cancelled();
+                }
+                co_return value;
+            }
+        } catch (const SpotifyError &error) {
+            failure = error;
+        }
+        if (source != m_sourceChanges) {
+            throw Cancelled();
+        }
+        jellyfin->noteAnswer(&*failure);
+        throw *failure;
+    }
     if (m_libraryAccessToken.isEmpty()) {
         throw SpotifyError(SpotifyError::Kind::Session, QStringLiteral("Connect your Spotify library to continue."));
     }
@@ -290,6 +350,9 @@ QCoro::Task<T> SpotifySession::withLibraryAccessToken(std::function<QCoro::Task<
                 co_await operation(retryToken);
             }
             throwIfStale(generation);
+            if (source != m_sourceChanges) {
+                throw Cancelled();
+            }
             co_return;
         } else {
             std::optional<T> value;
@@ -309,6 +372,9 @@ QCoro::Task<T> SpotifySession::withLibraryAccessToken(std::function<QCoro::Task<
                 value = co_await operation(retryToken);
             }
             throwIfStale(generation);
+            if (source != m_sourceChanges) {
+                throw Cancelled();
+            }
             co_return std::move(*value);
         }
     } catch (const SpotifyError &) {
@@ -318,4 +384,4 @@ QCoro::Task<T> SpotifySession::withLibraryAccessToken(std::function<QCoro::Task<
     }
 }
 
-} // namespace swiftify
+} // namespace swift

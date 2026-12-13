@@ -12,7 +12,7 @@
 class QQmlEngine;
 class QJSEngine;
 
-namespace swiftify {
+namespace swift {
 
 /// app-wide requests that come from outside the windows: the media session,
 /// a second launch, the tray, the dock. the qml shell carries them out.
@@ -27,6 +27,9 @@ class AppController : public QObject {
     /// buttons of its own and leaves the title bar's height clear for them
     Q_PROPERTY(bool macOS READ isMacOS CONSTANT FINAL)
     Q_PROPERTY(bool windows READ isWindows CONSTANT FINAL)
+    /// a phone: one narrow window, fingers for a pointer and no window to
+    /// move or close. SWIFT_MOBILE=1 shows that layout on a computer
+    Q_PROPERTY(bool mobile READ isMobile CONSTANT FINAL)
     /// the platform draws native menus: the mac's own, not the offscreen
     /// one a test or a headless run gets, which has none to give
     Q_PROPERTY(bool nativeMenuBar READ hasNativeMenuBar CONSTANT FINAL)
@@ -43,7 +46,7 @@ class AppController : public QObject {
     /// close first, and a window that hides instead would cancel the quit
     Q_PROPERTY(bool quitting READ isQuitting NOTIFY quittingChanged FINAL)
     /// the clock what turns with the music follows (UiState sets its speed)
-    Q_PROPERTY(swiftify::AmbientClock *spinClock READ spinClock CONSTANT FINAL)
+    Q_PROPERTY(swift::AmbientClock *spinClock READ spinClock CONSTANT FINAL)
 
 public:
     /// no default argument: qml builds a singleton with a default constructor
@@ -77,6 +80,7 @@ public:
         return false;
 #endif
     }
+    bool isMobile() const { return m_mobile; }
     bool isPointerResting() const { return m_pointerResting; }
     bool isQuitting() const { return m_quitting; }
     AmbientClock *spinClock() const { return AmbientClock::spin(); }
@@ -100,6 +104,13 @@ public:
     Q_INVOKABLE void copyToClipboard(const QString &text) const;
     Q_INVOKABLE void openUrl(const QString &url) const;
     Q_INVOKABLE void setNativeTitleBar(QObject *target, bool enabled) const;
+    /// android: as the home button, so the music plays on
+    Q_INVOKABLE void moveToBackground() const;
+    /// android: the status bar's icons, light over something dark
+    Q_INVOKABLE void setDarkSystemBars(bool dark) const;
+    /// android: asks for the music files on the phone, answered with
+    /// musicAccessAnswered; elsewhere they are there for the reading
+    Q_INVOKABLE void requestMusicAccess();
 
 signals:
     void raiseRequested();
@@ -108,6 +119,7 @@ signals:
     void trayAvailableChanged();
     void pointerRestingChanged();
     void quittingChanged();
+    void musicAccessAnswered(bool granted);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -121,6 +133,11 @@ private:
     void collect();
     void releaseMemory();
 
+#ifdef Q_OS_ANDROID
+    bool m_mobile = true;
+#else
+    bool m_mobile = qEnvironmentVariableIntValue("SWIFT_MOBILE") > 0;
+#endif
     bool m_trayAvailable = false;
     QPointer<QJSEngine> m_engine;
     QTimer m_trim;
@@ -130,4 +147,4 @@ private:
     bool m_quitting = false;
 };
 
-} // namespace swiftify
+} // namespace swift

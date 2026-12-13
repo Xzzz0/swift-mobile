@@ -3,7 +3,7 @@
 #include "core/PlaybackCore.h"
 #include "spotify/SpotifyError.h"
 
-#include <swiftify_core.h>
+#include <swift_core.h>
 
 #include <QCoroSignal>
 #include <QElapsedTimer>
@@ -16,7 +16,7 @@
 #include <memory>
 #include <utility>
 
-namespace swiftify::testing {
+namespace swift::testing {
 
 /// an async call the test decides the outcome of
 class PendingCall : public QObject {
@@ -121,6 +121,8 @@ public:
     QCoro::Task<QString> lyricsJson(QString uri) override { co_return co_await await(QStringLiteral("lyrics"), uri); }
     QCoro::Task<QString> playlistJson(QString uri) override { co_return co_await await(QStringLiteral("playlist"), uri); }
     QCoro::Task<QString> artistTopTracksJson(QString uri) override { co_return co_await await(QStringLiteral("topTracks"), uri); }
+    QCoro::Task<QString> tracksJson(QString uris) override { co_return co_await await(QStringLiteral("tracks"), uris); }
+    QCoro::Task<QString> socialConnectJson(QString request) override { co_return co_await await(QStringLiteral("jam"), request); }
 
     void play() override
     {
@@ -153,6 +155,17 @@ public:
     void setSpectrumEnabled(bool enabled) override { spectrumEnabled = enabled; }
     /// something else started what plays, and takes the skips
     bool remote = false;
+    bool playOnRemote(const QStringList &uris, int index, bool shuffle, bool repeat, bool repeatTrack) override
+    {
+        Q_UNUSED(shuffle)
+        Q_UNUSED(repeat)
+        Q_UNUSED(repeatTrack)
+        if (remote) {
+            log << QStringLiteral("load %1 at %2").arg(uris.join(u','), QString::number(index));
+        }
+        return remote;
+    }
+
     bool skipRemote(bool forward) override
     {
         if (remote) {
@@ -190,7 +203,7 @@ private:
         }
         if (!ok) {
             // as RustCore tells a replaced request from a failed one
-            throw SpotifyError(payload == QLatin1StringView(SWIFTIFY_CORE_SUPERSEDED) ? SpotifyError::Kind::Superseded
+            throw SpotifyError(payload == QLatin1StringView(SWIFT_CORE_SUPERSEDED) ? SpotifyError::Kind::Superseded
                                                                                      : SpotifyError::Kind::Core,
                                payload);
         }
@@ -198,4 +211,4 @@ private:
     }
 };
 
-} // namespace swiftify::testing
+} // namespace swift::testing

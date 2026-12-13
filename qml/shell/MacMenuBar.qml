@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Qt.labs.platform as Platform
-import Swiftify
+import Swift
 
 // the mac's menu bar for the main window. its key equivalents are the app's
 // shortcuts, so on macos the window's own Shortcuts for these stand down
@@ -20,7 +20,7 @@ Platform.MenuBar {
         title: qsTr("File")
 
         Platform.MenuItem {
-            text: qsTr("About Swiftify")
+            text: qsTr("About Swift")
             role: Platform.MenuItem.AboutRole
             onTriggered: UiState.settingsRequested()
         }
@@ -31,7 +31,7 @@ Platform.MenuBar {
             onTriggered: UiState.settingsRequested()
         }
         Platform.MenuItem {
-            text: qsTr("Quit Swiftify")
+            text: qsTr("Quit Swift")
             role: Platform.MenuItem.QuitRole
             shortcut: StandardKey.Quit
             onTriggered: App.quit()
@@ -215,7 +215,7 @@ Platform.MenuBar {
         }
         Platform.MenuSeparator {}
         Platform.MenuItem {
-            text: "Swiftify"
+            text: "Swift"
             onTriggered: root.showWindowRequested()
         }
     }

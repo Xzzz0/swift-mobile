@@ -1,10 +1,10 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // the immersive player (FullscreenPlayerView): the cover's colours poured over
-// the window, what is playing, one of lyrics, the queue, the sleep timer or
-// Sound beside it, and the spectrum along the bottom. it is always dark, and
+// the window, what is playing, one of lyrics, the queue, the sleep timer,
+// Sound or the pitch beside it, and the spectrum along the bottom. it is always dark, and
 // while it is open the keys drive playback: space, ←/→ to seek, ↑/↓ for the
 // volume, and Esc to leave.
 FocusScope {
@@ -17,7 +17,7 @@ FocusScope {
 
     readonly property bool lyricsAvailable: Player.loadingLyrics || (Player.hasLyrics && Player.lyrics.count > 0)
     /// the switch's segments, in order; "" is the artwork alone
-    readonly property list<string> panels: ["", "lyrics", "queue", "sleep", "audio"]
+    readonly property list<string> panels: ["", "lyrics", "queue", "jam", "sleep", "audio", "pitch"]
 
     /// what the layout makes room for beside the artwork
     property string panel
@@ -30,6 +30,10 @@ FocusScope {
     /// snapping; resizing the window still snaps
     property bool layoutMoving: false
 
+    /// the tour tells of the player as a whole before any one panel
+    property bool introducing: false
+    property string firstPanel
+
     readonly property bool usesPanelLayout: panel.length > 0
     readonly property bool showsSpectrum: Settings.visualizersEnabled && Settings.immersiveVisualizer && !Settings.circularVisualizer
 
@@ -39,16 +43,22 @@ FocusScope {
     readonly property real gap: Math.max(32, Math.min(72, width * 0.055))
     readonly property bool sideBySide: usesPanelLayout && rowSpace >= 900
     readonly property bool panelOnly: usesPanelLayout && !sideBySide
+    /// an open panel has the foot of a phone's screen to itself
+    readonly property bool spectrumShown: showsSpectrum && !(App.mobile && panelOnly)
     readonly property real panelWidth: sideBySide ? Math.min(540, (rowSpace - gap) / 2) : rowSpace
     readonly property real nowPlayingWidth: sideBySide ? Math.min(500, rowSpace - gap - panelWidth) : Math.min(620, rowSpace)
     readonly property real rowWidth: sideBySide ? nowPlayingWidth + gap + panelWidth : nowPlayingWidth
-    readonly property real panelHeight: Math.min(520, immersiveLayout.contentHeight)
+    readonly property real panelHeight: App.mobile ? immersiveLayout.contentHeight - miniPlayer.height - 12
+                                                  : Math.min(520, immersiveLayout.contentHeight)
     // where the panel stands when shown, worked out from the panel layout
     // whether or not it is in use, so a panel sliding away keeps its track
     readonly property real panelX: sideBySide ? (width - rowWidth) / 2 + nowPlayingWidth + gap
                                               : (width - panelWidth) / 2
     readonly property real panelSlide: Math.min(140, panelWidth * 0.3)
     /// the mac's traffic lights stay over the top-left corner
+    /// a phone has one corner of the screen no more than the other
+    readonly property bool insetLeft: App.mobile || !Settings.windowControlsOnRight
+    readonly property bool insetRight: App.mobile || Settings.windowControlsOnRight
     readonly property real titleBarInset: App.macOS ? Math.max(28, SafeArea.margins.top) : windowControlsTopInset
 
     component LayoutMotion: NumberAnimation {
@@ -167,6 +177,8 @@ FocusScope {
 
     Component.onCompleted: {
         panel = resolvedPanel(Settings.immersivePlayerPanel)
+        firstPanel = panel
+        introducing = Tour.unread("player")
         shownPanel = panel
         forceActiveFocus()
     }
@@ -200,8 +212,10 @@ FocusScope {
     ImmersiveLayout {
         id: immersiveLayout
         windowWidth: root.width
-        windowHeight: root.height - (topBar.height - immersiveLayout.topBarHeight)
-        showsSpectrum: root.showsSpectrum
+        windowHeight: root.height - UiState.safeBottom - (topBar.height - immersiveLayout.topBarHeight)
+        // a phone has no room to spare for it: there it plays behind the
+        // controls, and the cover is as big with it as without
+        showsSpectrum: root.spectrumShown && !App.mobile
         showsPanel: root.sideBySide
         circular: Settings.visualizersEnabled && Settings.immersiveVisualizer && Settings.circularVisualizer
     }
@@ -221,15 +235,18 @@ FocusScope {
 
     Item {
         id: topBar
+        z: 1
         width: parent.width
         height: Math.max(immersiveLayout.topBarHeight, immersiveClose.y + immersiveClose.height + 2)
 
         DragHandler {
+            enabled: !App.mobile
             target: null
             grabPermissions: PointerHandler.CanTakeOverFromAnything
             onActiveChanged: if (active) root.Window.window.startSystemMove()
         }
         TapHandler {
+            enabled: !App.mobile
             acceptedButtons: Qt.LeftButton
             onDoubleTapped: {
                 const window = root.Window.window
@@ -241,12 +258,12 @@ FocusScope {
             id: immersiveClose
             objectName: "immersiveCloseButton"
             anchors.left: parent.left
-            anchors.leftMargin: 24
-            y: Math.max(18, (Settings.windowControlsOnRight ? 0 : root.titleBarInset) + 6)
+            anchors.leftMargin: App.mobile ? 16 : 24
+            y: Math.max(18, (root.insetLeft ? root.titleBarInset : 0) + 6)
             scheme: root.scheme
-            symbol: "close"
-            size: 34
-            iconSize: 18
+            symbol: App.mobile ? "keyboard_arrow_down" : "close"
+            size: App.mobile ? 42 : 34
+            iconSize: App.mobile ? 26 : 18
             iconColor: "white"
             colBackground: Qt.rgba(1, 1, 1, 0.12)
             colBackgroundHover: Qt.rgba(1, 1, 1, 0.2)
@@ -261,23 +278,27 @@ FocusScope {
             id: switcher
             objectName: "immersiveSwitcher"
             anchors.right: parent.right
-            anchors.rightMargin: 24
-            y: Math.max(18, (Settings.windowControlsOnRight ? root.titleBarInset : 0) + 6)
+            anchors.rightMargin: App.mobile ? 16 : 24
+            y: Math.max(18, (root.insetRight ? root.titleBarInset : 0) + 6)
             scheme: root.scheme
-            segmentHeight: 30
-            horizontalPadding: 12
+            segmentHeight: App.mobile ? 34 : 30
+            horizontalPadding: App.mobile ? 9 : 12
             iconSize: 19
             trackColor: Qt.rgba(1, 1, 1, 0.12)
             indicatorColor: Qt.rgba(1, 1, 1, 0.92)
             contentColor: Qt.rgba(1, 1, 1, 0.86)
             selectedContentColor: "#141414"
             currentIndex: root.panels.indexOf(root.panel)
+            expandOnHover: !App.mobile
             segments: [
                 Segment { symbol: "image"; tooltip: qsTr("Artwork") },
                 Segment { symbol: "lyrics"; tooltip: qsTr("Lyrics"); enabled: root.lyricsAvailable },
                 Segment { symbol: "queue_music"; tooltip: qsTr("Playing Next") },
+                // a jam is spotify's, and plays spotify's songs
+                Segment { symbol: "groups"; tooltip: qsTr("Jam"); enabled: !Jellyfin.active },
                 Segment { symbol: "bedtime"; tooltip: qsTr("Sleep Timer") },
-                Segment { symbol: "tune"; tooltip: qsTr("Sound") }
+                Segment { symbol: "tune"; tooltip: qsTr("Sound") },
+                Segment { symbol: "piano"; tooltip: qsTr("Pitch") }
             ]
             onActivated: (index) => {
                 const next = root.panels[index]
@@ -304,6 +325,7 @@ FocusScope {
 
     Item {
         id: content
+        z: 1
         y: topBar.height
         width: parent.width
         height: immersiveLayout.contentHeight
@@ -333,7 +355,7 @@ FocusScope {
             x: root.panelX + root.panelShift * root.panelSlide
             width: root.panelWidth
             height: root.panelHeight
-            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenter: App.mobile ? undefined : parent.verticalCenter
             opacity: root.panelOpacity
             active: Player.hasSong && root.shownPanel.length > 0
             sourceComponent: {
@@ -342,9 +364,23 @@ FocusScope {
                 case "queue": return queue
                 case "sleep": return sleep
                 case "audio": return sound
+                case "pitch": return pitch
+                case "jam": return jam
                 default: return null
                 }
             }
+        }
+
+        // a panel covers the cover and its controls on a phone, which keeps
+        // the small player under it; a tap there brings them back
+        PlayerBar {
+            id: miniPlayer
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            width: parent.width - 24
+            visible: App.mobile && Player.hasSong && root.panelOnly
+            scheme: root.scheme
+            onImmersiveRequested: root.swapPanel("", true)
         }
 
         EmptyState {
@@ -376,6 +412,18 @@ FocusScope {
         }
     }
     Component {
+        id: jam
+        JamPanel {
+            scheme: root.scheme
+        }
+    }
+    Component {
+        id: pitch
+        PitchPanel {
+            scheme: root.scheme
+        }
+    }
+    Component {
         id: sound
         // Sound is taller than the panel on short windows, so it scrolls
         Flickable {
@@ -398,18 +446,32 @@ FocusScope {
     SpectrumView {
         // fades in and out with the setting, and dims beside a panel
         visible: opacity > 0
-        x: 42
-        y: content.y + content.height + immersiveLayout.spectrumSpacing
-        width: parent.width - 84
-        height: immersiveLayout.spectrumHeight
+        objectName: "immersiveSpectrum"
+        x: App.mobile ? 16 : 42
+        y: App.mobile ? root.height - UiState.safeBottom - height - 8
+                      : content.y + content.height + immersiveLayout.spectrumSpacing
+        width: parent.width - 2 * x
+        height: App.mobile ? 120 : immersiveLayout.spectrumHeight
         kind: SpectrumView.Immersive
         wave: Settings.visualizerShape === "wave"
         sensitivity: Settings.visualizerSensitivity
-        active: Player.playing && root.showsSpectrum
-        opacity: !root.showsSpectrum ? 0 : (root.usesPanelLayout ? 0.74 : 1)
+        active: Player.playing && root.spectrumShown
+        opacity: !root.spectrumShown ? 0 : App.mobile ? 0.5 : (root.usesPanelLayout ? 0.74 : 1)
 
         Behavior on opacity {
             NumberAnimation { duration: Appearance.duration(240); easing.type: Easing.OutQuad }
         }
+    }
+
+    TourTip {
+        objectName: "playerTip"
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: topBar.height + 8
+        z: 3
+        width: Math.min(560, root.width - 24)
+        scheme: root.scheme
+        place: !Player.hasSong ? ""
+             : root.introducing && root.panel === root.firstPanel ? "player"
+             : root.panel.length > 0 ? "player." + root.panel : ""
     }
 }

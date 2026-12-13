@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import Swiftify
+import Swift
 
 // Search (GlobalSearchView): categories and history when empty, results after.
 Flickable {
@@ -89,15 +89,17 @@ Flickable {
             }
 
             Flow {
+                id: categories
                 x: root.margin
                 width: root.width - 2 * root.margin
-                spacing: 16
+                spacing: Appearance.sizes.shelfGap
 
                 Repeater {
                     model: genres.featured
 
                     GenreCard {
                         required property var modelData
+                        width: Appearance.sizes.gridCard(categories.width)
                         name: modelData.name
                         symbol: modelData.symbol
                         startColor: modelData.start
@@ -151,7 +153,7 @@ Flickable {
                 spacing: 12
                 LoadingSpinner { anchors.horizontalCenter: parent.horizontalCenter }
                 StyledText {
-                    text: qsTr("Searching Spotify…")
+                    text: Jellyfin.active ? qsTr("Searching Jellyfin…") : qsTr("Searching Spotify…")
                     color: Appearance.colors.onSurfaceVariant
                 }
             }

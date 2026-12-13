@@ -56,6 +56,24 @@ fn top_track_uris(lists: &[TopTracks], country: &str) -> Vec<String> {
         .collect()
 }
 
+/// songs by their uris, in that order, as json shaped like the web api's
+/// several-tracks response. for what a jam plays, which comes as uris alone
+pub async fn tracks_json(session: &Session, uris: &str) -> Result<String, String> {
+    let uris: Vec<String> = uris
+        .split(',')
+        .map(str::trim)
+        .filter(|uri| uri.starts_with("spotify:track:"))
+        .map(str::to_owned)
+        .collect();
+    let found = track_metadata(session, &uris).await?;
+    let tracks = uris
+        .iter()
+        .filter_map(|uri| found.get(uri).cloned())
+        .collect();
+    serde_json::to_string(&TopTracksPayload { tracks })
+        .map_err(|error| format!("failed to encode the songs: {error}"))
+}
+
 #[derive(Serialize)]
 struct TopTracksPayload {
     tracks: Vec<TrackPayload>,

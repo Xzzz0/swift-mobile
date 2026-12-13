@@ -16,7 +16,7 @@
 #include <memory>
 #include <vector>
 
-namespace swiftify {
+namespace swift {
 
 namespace {
 
@@ -423,4 +423,4 @@ QCoro::Task<QHash<QString, bool>> WebApi::savedStatuses(QStringList uris, QStrin
     co_return result;
 }
 
-} // namespace swiftify
+} // namespace swift

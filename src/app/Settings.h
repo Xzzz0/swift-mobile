@@ -3,13 +3,14 @@
 #include <QObject>
 #include <QSettings>
 #include <QString>
+#include <QStringList>
 #include <QVariant>
 #include <QtQml/qqmlregistration.h>
 
 class QQmlEngine;
 class QJSEngine;
 
-namespace swiftify {
+namespace swift {
 
 /// the app's preferences, under the macos app's key names and defaults
 /// (AppDesign.swift) so the two read the same way. stores that keep their own
@@ -39,6 +40,10 @@ class Settings : public QObject {
     Q_PROPERTY(double backdropBlur READ backdropBlur WRITE setBackdropBlur NOTIFY backdropBlurChanged FINAL)
     Q_PROPERTY(double backdropReactivity READ backdropReactivity WRITE setBackdropReactivity NOTIFY backdropReactivityChanged FINAL)
     Q_PROPERTY(bool debuggingEnabled READ debuggingEnabled WRITE setDebuggingEnabled NOTIFY debuggingEnabledChanged FINAL)
+    /// the explain-as-you-go tips of the phone (Tour.qml), and the places
+    /// whose tip has been read
+    Q_PROPERTY(bool tipsEnabled READ tipsEnabled WRITE setTipsEnabled NOTIFY tipsEnabledChanged FINAL)
+    Q_PROPERTY(QStringList seenTips READ seenTips WRITE setSeenTips NOTIFY seenTipsChanged FINAL)
     Q_PROPERTY(bool pinnedPlaylistsExpanded READ pinnedPlaylistsExpanded WRITE setPinnedPlaylistsExpanded NOTIFY pinnedPlaylistsExpandedChanged FINAL)
     Q_PROPERTY(bool allPlaylistsExpanded READ allPlaylistsExpanded WRITE setAllPlaylistsExpanded NOTIFY allPlaylistsExpandedChanged FINAL)
     Q_PROPERTY(QString immersivePlayerPanel READ immersivePlayerPanel WRITE setImmersivePlayerPanel NOTIFY immersivePlayerPanelChanged FINAL)
@@ -49,10 +54,17 @@ class Settings : public QObject {
     /// shape a plain circle, but for the favourite songs' heart
     Q_PROPERTY(bool noShapes READ noShapes WRITE setNoShapes NOTIFY noShapesChanged FINAL)
     /// "system" (a Matugen scheme), "builtin", or a theme id
+    /// the player bar in the playing cover's tones rather than the theme's
+    Q_PROPERTY(bool playerBarCoverColors READ playerBarCoverColors WRITE setPlayerBarCoverColors NOTIFY playerBarCoverColorsChanged FINAL)
     Q_PROPERTY(QString themeSource READ themeSource WRITE setThemeSource NOTIFY themeSourceChanged FINAL)
     /// "system", "light" or "dark"; selects a variant when Matugen provides both
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged FINAL)
     Q_PROPERTY(QString matugenColorsPath READ matugenColorsPath WRITE setMatugenColorsPath NOTIFY matugenColorsPathChanged FINAL)
+    /// where .lrc files for spotify's songs are kept, for those spotify has
+    /// no lyrics for. empty: none
+    Q_PROPERTY(QString lyricsFolder READ lyricsFolder WRITE setLyricsFolder NOTIFY lyricsFolderChanged FINAL)
+    /// lyrics timed word by word looked up online (netease) when no .lrc has them
+    Q_PROPERTY(bool onlineWordLyrics READ onlineWordLyrics WRITE setOnlineWordLyrics NOTIFY onlineWordLyricsChanged FINAL)
     Q_PROPERTY(bool showWindowControls READ showWindowControls WRITE setShowWindowControls NOTIFY showWindowControlsChanged FINAL)
     Q_PROPERTY(bool windowControlsOnRight READ windowControlsOnRight WRITE setWindowControlsOnRight NOTIFY windowControlsOnRightChanged FINAL)
     Q_PROPERTY(bool nativeTitleBar READ nativeTitleBar WRITE setNativeTitleBar NOTIFY nativeTitleBarChanged FINAL)
@@ -64,7 +76,7 @@ class Settings : public QObject {
     Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY languageChanged FINAL)
 
 public:
-    /// the default file, ~/.config/Swiftify/Swiftify.conf. no default argument:
+    /// the default file, ~/.config/Swift/Swift.conf. no default argument:
     /// qml builds a singleton with a default constructor in preference to
     /// create(), and would end up with an instance of its own
     explicit Settings(QObject *parent);
@@ -123,6 +135,10 @@ public:
     /// adds a seconds field to the sleep timer
     bool debuggingEnabled() const { return m_debuggingEnabled; }
     void setDebuggingEnabled(bool value);
+    bool tipsEnabled() const { return m_tipsEnabled; }
+    void setTipsEnabled(bool value);
+    QStringList seenTips() const { return m_seenTips; }
+    void setSeenTips(const QStringList &value);
     bool pinnedPlaylistsExpanded() const { return m_pinnedPlaylistsExpanded; }
     void setPinnedPlaylistsExpanded(bool value);
     bool allPlaylistsExpanded() const { return m_allPlaylistsExpanded; }
@@ -140,6 +156,8 @@ public:
     void setPerformanceMode(bool value);
     bool noShapes() const { return m_noShapes; }
     void setNoShapes(bool value);
+    bool playerBarCoverColors() const { return m_playerBarCoverColors; }
+    void setPlayerBarCoverColors(bool value);
     /// system follows a discovered or explicitly selected Matugen scheme
     QString themeSource() const { return m_themeSource; }
     void setThemeSource(const QString &value);
@@ -148,6 +166,10 @@ public:
     /// empty discovers Matugen JSON in common config/cache locations
     QString matugenColorsPath() const { return m_matugenColorsPath; }
     void setMatugenColorsPath(const QString &value);
+    QString lyricsFolder() const { return m_lyricsFolder; }
+    void setLyricsFolder(const QString &value);
+    bool onlineWordLyrics() const { return m_onlineWordLyrics; }
+    void setOnlineWordLyrics(bool value);
     /// linux only. minimise, maximise and close in the top bar
     bool showWindowControls() const { return m_showWindowControls; }
     void setShowWindowControls(bool value);
@@ -184,6 +206,8 @@ signals:
     void backdropBlurChanged();
     void backdropReactivityChanged();
     void debuggingEnabledChanged();
+    void tipsEnabledChanged();
+    void seenTipsChanged();
     void pinnedPlaylistsExpandedChanged();
     void allPlaylistsExpandedChanged();
     void immersivePlayerPanelChanged();
@@ -191,9 +215,12 @@ signals:
     void reduceMotionChanged();
     void performanceModeChanged();
     void noShapesChanged();
+    void playerBarCoverColorsChanged();
     void themeSourceChanged();
     void themeModeChanged();
     void matugenColorsPathChanged();
+    void lyricsFolderChanged();
+    void onlineWordLyricsChanged();
     void showWindowControlsChanged();
     void windowControlsOnRightChanged();
     void nativeTitleBarChanged();
@@ -224,6 +251,8 @@ private:
     double m_backdropBlur = 16.0;
     double m_backdropReactivity = 0.3;
     bool m_debuggingEnabled = false;
+    bool m_tipsEnabled = true;
+    QStringList m_seenTips;
     bool m_pinnedPlaylistsExpanded = false;
     bool m_allPlaylistsExpanded = false;
     QString m_immersivePlayerPanel = QStringLiteral("lyrics");
@@ -231,9 +260,12 @@ private:
     bool m_reduceMotion = false;
     bool m_performanceMode = false;
     bool m_noShapes = false;
+    bool m_playerBarCoverColors = true;
     QString m_themeSource = QStringLiteral("spotify");
     QString m_themeMode = QStringLiteral("system");
     QString m_matugenColorsPath = QString();
+    QString m_lyricsFolder;
+    bool m_onlineWordLyrics = true;
     bool m_showWindowControls = true;
     bool m_windowControlsOnRight = false;
 #ifdef Q_OS_WIN
@@ -248,4 +280,4 @@ private:
     QString m_language = QStringLiteral("system");
 };
 
-} // namespace swiftify
+} // namespace swift

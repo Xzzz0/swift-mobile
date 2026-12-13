@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Effects
-import Swiftify
+import Swift
 
 // the immersive lyrics (FullscreenLyrics): large bold lines, the sung one
 // bright and glowing in the cover's first colour, kept in the middle, the
@@ -70,8 +70,30 @@ Item {
             fragmentShader: "qrc:/shaders/edge_fade.frag.qsb"
         }
 
+        // scrolled by hand, the column stays where it was put while it is
+        // read, and goes back to the sung line 2.5 seconds after the last
+        // scroll
+        property bool browsing: false
+        onMovementStarted: {
+            list.browsing = true
+            resume.stop()
+        }
+        onMovementEnded: resume.restart()
+        Timer {
+            id: resume
+            objectName: "lyricsResume"
+            interval: 2500
+            onTriggered: {
+                list.browsing = false
+                list.follow(true)
+            }
+        }
+
         function follow(animated: bool) {
             const index = Player.activeLyricIndex
+            if (list.browsing) {
+                return
+            }
             if (index < 0) {
                 return
             }
@@ -119,7 +141,12 @@ Item {
             required property int index
             required property string words
             required property int startTimeMs
+            required property var timedWords
+            required property int endTimeMs
+            required property bool interlude
             readonly property bool active: !Player.lyricsSynchronized || Player.activeLyricIndex === index
+            // timed word by word: each word lights up as it is sung
+            readonly property bool karaoke: !interlude && timedWords.length > 0
             property bool highlighted: false
             property real glowStrength: active ? 1 : 0
 
@@ -128,7 +155,7 @@ Item {
             }
 
             width: list.width - list.leftMargin - list.rightMargin
-            height: label.implicitHeight + 16
+            height: (interlude ? dots.height + 28 : karaoke ? karaokeLine.implicitHeight : label.implicitHeight) + 16
 
             property real lag: 0
             transform: Translate { y: line.lag }
@@ -169,7 +196,7 @@ Item {
                 objectName: "lyricHighlight"
                 anchors.fill: parent
                 cornerRadius: 32
-                color: Qt.rgba(1, 1, 1, line.active && Player.lyricsSynchronized ? 0.07 : 0)
+                color: Qt.rgba(1, 1, 1, line.active && Player.lyricsSynchronized && !line.interlude ? 0.07 : 0)
 
                 Behavior on color {
                     ColorAnimation { duration: Appearance.duration(320); easing.type: Easing.InOutQuad }
@@ -196,6 +223,7 @@ Item {
                 topPadding: 14
                 bottomPadding: 14
                 text: line.words.length > 0 ? line.words : "♪"
+                visible: !line.karaoke && !line.interlude
                 wrapMode: Text.Wrap
                 font.pixelSize: 30
                 font.weight: Font.Bold
@@ -205,6 +233,58 @@ Item {
                 Behavior on opacity {
                     NumberAnimation { duration: Appearance.duration(320); easing.type: Easing.InOutQuad }
                 }
+
+                layer.enabled: line.glowStrength > 0.01
+                layer.effect: MultiEffect {
+                    shadowEnabled: true
+                    shadowColor: root.glow
+                    shadowOpacity: line.glowStrength
+                    shadowBlur: 1
+                    blurMax: 24
+                    shadowHorizontalOffset: 0
+                    shadowVerticalOffset: 0
+                }
+            }
+
+            InterludeDots {
+                id: dots
+                visible: line.interlude
+                x: 24
+                y: 8 + 14
+                startTimeMs: line.startTimeMs
+                endTimeMs: line.endTimeMs
+                active: line.interlude && line.active && Player.lyricsSynchronized
+                dotSize: 16
+                color: "white"
+
+                layer.enabled: line.glowStrength > 0.01
+                layer.effect: MultiEffect {
+                    shadowEnabled: true
+                    shadowColor: root.glow
+                    shadowOpacity: line.glowStrength
+                    shadowBlur: 1
+                    blurMax: 24
+                    shadowHorizontalOffset: 0
+                    shadowVerticalOffset: 0
+                }
+            }
+
+            KaraokeLine {
+                id: karaokeLine
+                objectName: "lyricKaraoke"
+                visible: line.karaoke
+                width: parent.width
+                y: 8
+                leftPadding: 24
+                rightPadding: 24
+                topPadding: 14
+                bottomPadding: 14
+                timedWords: line.karaoke ? line.timedWords : []
+                active: line.active && Player.lyricsSynchronized
+                pixelSize: 30
+                color: "white"
+                unsungOpacity: 0.35
+                opacity: label.opacity
 
                 layer.enabled: line.glowStrength > 0.01
                 layer.effect: MultiEffect {
@@ -231,6 +311,8 @@ Item {
                 onClicked: {
                     line.highlighted = true
                     flash.restart()
+                    resume.stop()
+                    list.browsing = false
                     Player.seekToLyricLine(line.index)
                 }
             }

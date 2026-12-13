@@ -1,4 +1,9 @@
-use std::{collections::HashMap, io::Write, time::Duration};
+use std::{
+    collections::HashMap,
+    io::Write,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use bytes::Bytes;
@@ -6,6 +11,10 @@ use thiserror::Error;
 use tokio::sync::oneshot;
 
 use crate::{Error, FileId, SpotifyId, packet::PacketType, util::SeqGenerator};
+
+/// swift: whether spotify refused the last key asked for, which the player only
+/// tells as a song that would not load
+pub static KEY_REFUSED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Hash, PartialEq, Eq, Copy, Clone)]
 pub struct AudioKey(pub [u8; 16]);
@@ -53,6 +62,7 @@ impl AudioKeyManager {
 
         match cmd {
             PacketType::AesKey => {
+                KEY_REFUSED.store(false, Ordering::Release);
                 let mut key = [0u8; 16];
                 key.copy_from_slice(data.as_ref());
                 sender
@@ -60,6 +70,7 @@ impl AudioKeyManager {
                     .map_err(|_| AudioKeyError::Channel)?
             }
             PacketType::AesKeyError => {
+                KEY_REFUSED.store(true, Ordering::Release);
                 error!(
                     "error audio key {:x} {:x}",
                     data.as_ref()[0],

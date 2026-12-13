@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import Swiftify
+import Swift
 
 // the lyrics column (LyricsPanel): the current line full size and bright, the
 // rest smaller and faded, kept in the middle as the song moves. a line seeks
@@ -54,8 +54,30 @@ Item {
 
         ScrollBar.vertical: StyledScrollBar {}
 
+        // scrolled by hand, the column stays where it was put while it is
+        // read, and goes back to the sung line 2.5 seconds after the last
+        // scroll
+        property bool browsing: false
+        onMovementStarted: {
+            list.browsing = true
+            resume.stop()
+        }
+        onMovementEnded: resume.restart()
+        Timer {
+            id: resume
+            objectName: "lyricsResume"
+            interval: 2500
+            onTriggered: {
+                list.browsing = false
+                list.follow(true)
+            }
+        }
+
         function follow(animated: bool) {
             const index = Player.activeLyricIndex
+            if (list.browsing) {
+                return
+            }
             if (index < 0 || root.suspended) {
                 return
             }
@@ -106,10 +128,15 @@ Item {
             required property int index
             required property string words
             required property int startTimeMs
+            required property var timedWords
+            required property int endTimeMs
+            required property bool interlude
             readonly property bool active: !Player.lyricsSynchronized || Player.activeLyricIndex === index
+            // timed word by word: each word lights up as it is sung
+            readonly property bool karaoke: !interlude && timedWords.length > 0
 
             width: list.width - list.leftMargin - list.rightMargin
-            height: text.implicitHeight
+            height: interlude ? dots.height : karaoke ? karaokeLine.implicitHeight : text.implicitHeight
 
             property real lag: 0
             transform: Translate { y: line.lag }
@@ -134,6 +161,7 @@ Item {
                 width: parent.width
                 transformOrigin: Item.TopLeft
                 text: line.words.length > 0 ? line.words : "♪"
+                visible: !line.karaoke && !line.interlude
                 wrapMode: Text.Wrap
                 font.pixelSize: 22
                 font.weight: Font.Bold
@@ -159,11 +187,39 @@ Item {
                 }
             }
 
+            InterludeDots {
+                id: dots
+                visible: line.interlude
+                startTimeMs: line.startTimeMs
+                endTimeMs: line.endTimeMs
+                active: line.interlude && line.active && Player.lyricsSynchronized && !root.suspended
+                dotSize: 12
+                color: root.scheme.onSurface
+            }
+
+            KaraokeLine {
+                id: karaokeLine
+                visible: line.karaoke
+                width: parent.width
+                transformOrigin: Item.TopLeft
+                timedWords: line.karaoke ? line.timedWords : []
+                active: line.active && Player.lyricsSynchronized && !root.suspended
+                pixelSize: 22
+                color: root.scheme.onSurface
+                scale: text.scale
+                opacity: text.opacity
+            }
+
             MouseArea {
                 anchors.fill: parent
                 enabled: Player.lyricsSynchronized
                 cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                onClicked: Player.seekToLyricLine(line.index)
+                onClicked: {
+                    // a line picked is where to go, at once
+                    resume.stop()
+                    list.browsing = false
+                    Player.seekToLyricLine(line.index)
+                }
             }
         }
 

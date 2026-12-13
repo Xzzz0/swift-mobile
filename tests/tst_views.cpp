@@ -29,6 +29,7 @@
 #include <QFontDatabase>
 #include <QJSValue>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QMouseEvent>
 #include <QNetworkAccessManager>
 #include <QQmlComponent>
@@ -43,6 +44,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QWheelEvent>
 #include <QSignalSpy>
 #include <QTest>
 #include <QtMath>
@@ -50,8 +52,8 @@
 
 #include <utility>
 
-using namespace swiftify;
-using swiftify::testing::FakeCore;
+using namespace swift;
+using swift::testing::FakeCore;
 
 namespace {
 
@@ -147,7 +149,7 @@ class ViewsTest : public QObject {
     Q_OBJECT
 
 private:
-    using Rig = swiftify::testing::ViewRig;
+    using Rig = swift::testing::ViewRig;
 
 private slots:
     void fullScreenVisualizerCanBeDisabledIndependently()
@@ -206,7 +208,7 @@ private slots:
     void initTestCase()
     {
         // the face the app draws in, as main() loads it
-        swiftify::fonts::loadInterfaceFont();
+        swift::fonts::loadInterfaceFont();
         // as main() sets it, before anything draws text
         qputenv("QT_MAX_CACHED_GLYPH_SIZE", "512");
 #ifdef Q_OS_MACOS
@@ -230,6 +232,8 @@ private slots:
         QTest::newRow("queue") << QStringLiteral("queue");
         QTest::newRow("sleep") << QStringLiteral("sleep");
         QTest::newRow("audio") << QStringLiteral("audio");
+        QTest::newRow("pitch") << QStringLiteral("pitch");
+        QTest::newRow("jam") << QStringLiteral("jam");
     }
 
     void immersivePanels()
@@ -344,9 +348,9 @@ private slots:
         QSignalSpy closing(player.get(), SIGNAL(closeRequested()));
         click(close->mapToScene(QPointF(close->width() / 2, close->height() / 2)));
         QCOMPARE(closing.count(), 1);
-        // the switcher's last segment, Sound, on the right of the bar
+        // the switcher's last segment, Pitch, on the right of the bar
         click(switcher->mapToScene(QPointF(switcher->width() - 14, switcher->height() / 2)));
-        QTRY_COMPARE(player->property("panel").toString(), QStringLiteral("audio"));
+        QTRY_COMPARE(player->property("panel").toString(), QStringLiteral("pitch"));
     }
 
     /// in a short window the settings rail scrolls to its last destinations,
@@ -357,7 +361,7 @@ private slots:
         QQmlComponent component(&rig.engine);
         // a plain window's overlay has no size, so the dialog sits in a host
         // the size of the window it would cover
-        component.setData("import QtQuick\nimport Swiftify\nItem { id: host; width: 1280; height: 780\n"
+        component.setData("import QtQuick\nimport Swift\nItem { id: host; width: 1280; height: 780\n"
                           "    property alias dialog: settings\n"
                           "    SettingsDialog { id: settings; parent: host } }",
                           QUrl());
@@ -441,6 +445,40 @@ private slots:
         QCOMPARE(titleItem->property("text").toString(), shortSong.name);
         QVERIFY(!titleItem->property("overflows").toBool());
         QVERIFY(!titleItem->property("shouldScroll").toBool());
+
+        // a longer title that still fits is centred by its own width, not
+        // by the width of the song before it
+        Song mediumSong;
+        mediumSong.name = QStringLiteral("Summer's Over");
+        mediumSong.artists = shortSong.artists;
+        mediumSong.albumName = shortSong.albumName;
+        mediumSong.durationMs = shortSong.durationMs;
+        mediumSong.uri = QUrl::fromLocalFile(QStringLiteral("/music/mediumsong.flac")).toString();
+        queue[0] = mediumSong;
+        rig.player.play(queue[0], queue);
+        Rig::settle();
+        const auto call3 = rig.core.take(QStringLiteral("playFile"));
+        QVERIFY(call3);
+        call3->succeed();
+        Rig::settle();
+
+        // the title changes under a fade
+        QTRY_COMPARE_WITH_TIMEOUT(titleItem->property("text").toString(), mediumSong.name, 2000);
+        QVERIFY(!titleItem->property("overflows").toBool());
+        auto *slider = titleItem->findChild<QQuickItem *>(QStringLiteral("scrollingSlider"));
+        QVERIFY(slider);
+        const qreal centred = qRound((titleItem->width() - titleItem->property("textWidth").toReal()) / 2);
+        QTRY_COMPARE_WITH_TIMEOUT(slider->x(), centred, 1000);
+
+        // the same title measured again, in another size (the layout's) or
+        // once its font has arrived, is centred again without any new text
+        QFont smaller = titleItem->property("font").value<QFont>();
+        smaller.setPixelSize(smaller.pixelSize() / 2);
+        titleItem->setProperty("font", smaller);
+        Rig::settle();
+        const qreal recentred = qRound((titleItem->width() - titleItem->property("textWidth").toReal()) / 2);
+        QVERIFY(recentred > centred);
+        QCOMPARE(slider->x(), recentred);
     }
 
     void multilineLyricsStayInsideTheirHighlight_data()
@@ -507,7 +545,7 @@ private slots:
         const QPointF origin = line->mapToScene(QPointF());
         const QRect pixels(qRound(origin.x() * ratio), qRound(origin.y() * ratio),
                            qRound(line->width() * ratio), qRound(line->height() * ratio));
-        const QString preview = qEnvironmentVariable("SWIFTIFY_LYRICS_PREVIEW");
+        const QString preview = qEnvironmentVariable("SWIFT_LYRICS_PREVIEW");
         if (!preview.isEmpty()) {
             rig.window->setColor(QColor(QStringLiteral("#381c23")));
             rig.render();
@@ -553,7 +591,7 @@ private slots:
     {
         Rig rig;
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "CollectionHero { width: 480; kind: 'PLAYLIST'; title: 'Ddd'; facts: '10 songs'\n"
                           "  actions: [TextButton { objectName: 'heroPlay'; text: 'Play'; symbol: 'play_arrow'; wavy: true; iconOnly: parent ? parent.compactActions : false },\n"
                           "            TextButton { objectName: 'heroShuffle'; text: 'Shuffle'; symbol: 'shuffle'; wavy: true; iconOnly: parent ? parent.compactActions : false }] }",
@@ -614,7 +652,7 @@ private slots:
         };
         for (const auto &[name, expected] : singletons) {
             QQmlComponent probe(&rig.engine);
-            probe.setData(QByteArrayLiteral("import QtQuick\nimport Swiftify\nQtObject { property QtObject seen: ") + name
+            probe.setData(QByteArrayLiteral("import QtQuick\nimport Swift\nQtObject { property QtObject seen: ") + name
                               + QByteArrayLiteral(" }"),
                           QUrl());
             std::unique_ptr<QObject> object(probe.create());
@@ -672,7 +710,7 @@ private slots:
     {
         Rig rig;
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\nItem {\n"
+        component.setData("import QtQuick\nimport Swift\nItem {\n"
                           "    property alias editor: editor\n"
                           "    PlaylistEditor { id: editor }\n"
                           "}\n",
@@ -698,7 +736,7 @@ private slots:
     {
         Rig rig;
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\nItem {\n"
+        component.setData("import QtQuick\nimport Swift\nItem {\n"
                           "    property alias editor: editor\n"
                           "    PlaylistEditor { id: editor }\n"
                           "}\n",
@@ -851,6 +889,61 @@ private slots:
         QVERIFY(!shown(pages.get(), QStringLiteral("Log Out"))->isEnabled());
     }
 
+    /// one button: a click hides or shows, holding steps through timed hides
+    void discordHideButtonClicksAndHolds()
+    {
+        Rig rig;
+        rig.settings.setDiscordEnabled(true);
+        const auto pages = rig.show(QStringLiteral("SettingsPages"));
+        QVERIFY(pages);
+        pages->setProperty("page", 6);
+        Rig::settle();
+        rig.render();
+        auto *button = pages->findChild<QQuickItem *>(QStringLiteral("discordHide"));
+        QVERIFY(button && button->isVisible());
+        const QPoint center = button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint();
+        const auto text = [&] { return button->property("text").toString(); };
+        QCOMPARE(text(), QStringLiteral("Hide activity"));
+
+        // a click hides until the next click
+        QTest::mouseClick(rig.window.get(), Qt::LeftButton, Qt::NoModifier, center);
+        QVERIFY(rig.discord.isHidden());
+        QVERIFY(!rig.discord.hiddenUntil().isValid());
+        QCOMPARE(text(), QStringLiteral("Hidden · Show again"));
+        QTest::mouseClick(rig.window.get(), Qt::LeftButton, Qt::NoModifier, center);
+        QVERIFY(!rig.discord.isHidden());
+
+        // holding ticks through the durations; letting go takes the one showing
+        QTest::mousePress(rig.window.get(), Qt::LeftButton, Qt::NoModifier, center);
+        QVERIFY(!rig.discord.isHidden());
+        QTRY_COMPARE_WITH_TIMEOUT(text(), QStringLiteral("Hide for 15 min"), 1500);
+        QVERIFY(button->property("popping").toBool());
+        // the pop is all the shape it takes on: its edge stays a plain pill
+        QVERIFY(!button->property("wavy").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!button->property("popping").toBool(), 650);
+        const qreal widthWhileHeld = button->width();
+        QTRY_COMPARE_WITH_TIMEOUT(text(), QStringLiteral("Hide for 30 min"), 1500);
+        QVERIFY(button->property("popping").toBool());
+        QVERIFY(button->width() >= widthWhileHeld);
+        QVERIFY(!rig.discord.isHidden());
+        QTest::mouseRelease(rig.window.get(), Qt::LeftButton, Qt::NoModifier, center);
+        QVERIFY(rig.discord.isHidden());
+        const qint64 minutesLeft = QDateTime::currentDateTime().secsTo(rig.discord.hiddenUntil());
+        QVERIFY2(minutesLeft > 29 * 60 && minutesLeft <= 30 * 60, qPrintable(QString::number(minutesLeft)));
+        QVERIFY(text().startsWith(QStringLiteral("Hidden until ")));
+
+        // sliding off before letting go changes nothing
+        QTest::mouseClick(rig.window.get(), Qt::LeftButton, Qt::NoModifier, center);
+        QVERIFY(!rig.discord.isHidden());
+        QTest::mousePress(rig.window.get(), Qt::LeftButton, Qt::NoModifier, center);
+        QTRY_COMPARE_WITH_TIMEOUT(text(), QStringLiteral("Hide for 15 min"), 1500);
+        const QPoint away = center + QPoint(0, 300);
+        QTest::mouseMove(rig.window.get(), away);
+        QTest::mouseRelease(rig.window.get(), Qt::LeftButton, Qt::NoModifier, away);
+        QVERIFY(!rig.discord.isHidden());
+        QCOMPARE(text(), QStringLiteral("Hide activity"));
+    }
+
     /// the foot of the sidebar opens the settings, where the account now is
     void theSidebarsFootOpensTheSettings()
     {
@@ -870,7 +963,7 @@ private slots:
         find(sidebar.get());
         QVERIFY(button);
         QVERIFY(button->isVisible());
-        auto *ui = rig.engine.singletonInstance<QObject *>("Swiftify", "UiState");
+        auto *ui = rig.engine.singletonInstance<QObject *>("Swift", "UiState");
         QVERIFY(ui);
         QSignalSpy asked(ui, SIGNAL(settingsRequested()));
         QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
@@ -894,11 +987,11 @@ private slots:
         if (!rig.gpu) {
             QSKIP("no gpu to draw with");
         }
-        swiftify::fonts::loadIconFont();
+        swift::fonts::loadIconFont();
         rig.window->setColor(Qt::white);
         const auto draw = [&](const QString &item) {
             QQmlComponent component(&rig.engine);
-            component.setData(("import QtQuick\nimport Swiftify\nItem { width: 200; height: 200\n" + item + " }").toUtf8(), QUrl());
+            component.setData(("import QtQuick\nimport Swift\nItem { width: 200; height: 200\n" + item + " }").toUtf8(), QUrl());
             std::unique_ptr<QObject> object(component.create());
             qobject_cast<QQuickItem *>(object.get())->setParentItem(rig.window->contentItem());
             Rig::settle();
@@ -941,7 +1034,7 @@ private slots:
         rig.window->setColor(Qt::white);
         const auto draw = [&](const QString &item) {
             QQmlComponent component(&rig.engine);
-            component.setData(("import QtQuick\nimport Swiftify\nItem { width: 300; height: 60\n" + item + " }").toUtf8(), QUrl());
+            component.setData(("import QtQuick\nimport Swift\nItem { width: 300; height: 60\n" + item + " }").toUtf8(), QUrl());
             std::unique_ptr<QObject> object(component.create());
             if (!object) {
                 qWarning() << component.errors();
@@ -1001,11 +1094,11 @@ private slots:
         if (!rig.gpu) {
             QSKIP("no gpu to draw with");
         }
-        swiftify::fonts::loadIconFont();
+        swift::fonts::loadIconFont();
         rig.window->setColor(Qt::white);
         const auto draw = [&](const QString &item) {
             QQmlComponent component(&rig.engine);
-            component.setData(("import QtQuick\nimport Swiftify\nItem { width: 100; height: 100\n" + item + " }").toUtf8(), QUrl());
+            component.setData(("import QtQuick\nimport Swift\nItem { width: 100; height: 100\n" + item + " }").toUtf8(), QUrl());
             std::unique_ptr<QObject> object(component.create());
             qobject_cast<QQuickItem *>(object.get())->setParentItem(rig.window->contentItem());
             Rig::settle();
@@ -1065,7 +1158,7 @@ private slots:
         struct Drawn { QImage frame; qreal centre; qreal waves; qreal thickness; qreal amplitude; bool ready; };
         const auto draw = [&](bool squiggly, int size) {
             QQmlComponent component(&rig.engine);
-            component.setData(QStringLiteral("import QtQuick\nimport Swiftify\n"
+            component.setData(QStringLiteral("import QtQuick\nimport Swift\n"
                                              "ArtworkImage { x: 20; y: 20; width: %2; height: %2; circular: true; "
                                              "squiggleColor: \"#00ff00\"; squiggly: %1 }")
                                   .arg(squiggly ? QStringLiteral("true") : QStringLiteral("false")).arg(size).toUtf8(), QUrl());
@@ -1076,7 +1169,7 @@ private slots:
             // after its texture exists, not the transparent loading frame.
             const bool ready = QTest::qWaitFor([&] {
                 for (QObject *child : object->findChildren<QObject *>()) {
-                    if (child->property("source").toUrl().toString().contains(QStringLiteral("swiftify-cover"))
+                    if (child->property("source").toUrl().toString().contains(QStringLiteral("swift-cover"))
                         && child->property("status").toInt() == 1) return true; // Image.Ready
                 }
                 return false;
@@ -1159,7 +1252,7 @@ private slots:
         }
         Rig rig;
         QQmlComponent component(&rig.engine);
-        component.loadFromModule("Swiftify", "MacMenuBar");
+        component.loadFromModule("Swift", "MacMenuBar");
         std::unique_ptr<QObject> menuBar(component.create());
         QVERIFY2(menuBar, qPrintable(component.errorString()));
         // file, edit, view, controls and window
@@ -1220,7 +1313,7 @@ private slots:
         // step of its 72 clockwise of straight up
         const auto draw = [&](int waves) {
             QQmlComponent component(&rig.engine);
-            component.setData(QStringLiteral("import QtQuick\nimport Swiftify\n"
+            component.setData(QStringLiteral("import QtQuick\nimport Swift\n"
                                              "SpectrumView { x: 20; y: 20; width: 400; height: 400; kind: SpectrumView.Ring; "
                                              "active: true; cutWaves: %1; cutRadius: 122; cutAmplitude: 0 }")
                                   .arg(waves).toUtf8(), QUrl());
@@ -1254,7 +1347,7 @@ private slots:
         rig.engine.addImageProvider(QStringLiteral("art"), new RedArt);
         rig.window->setColor(Qt::transparent);
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "ArtworkImage { x: 10; y: 10; width: 60; height: 60; radius: 0; source: \"https://example.com/a.jpg\" }",
                           QUrl());
         std::unique_ptr<QObject> object(component.create());
@@ -1308,7 +1401,7 @@ private slots:
     static std::unique_ptr<QObject> segmentedControl(Rig &rig, const QByteArray &extra)
     {
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "Item { width: 400; height: 100\n"
                           "  property alias picker: picker\n"
                           "  SegmentedControl { id: picker; x: 20; y: 20; segmentWidth: 80; currentIndex: 1\n"
@@ -1449,7 +1542,7 @@ private slots:
     {
         Rig rig;
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "Flickable { width: 300; height: 200; contentHeight: 800\n"
                           "  property alias fader: fader\n"
                           "  VerticalFader { id: fader; x: 100; y: 30; height: 132; onMoved: (next) => value = next } }",
@@ -1483,7 +1576,7 @@ private slots:
         Rig rig;
         rig.engine.addImageProvider(QStringLiteral("art"), new RedArt);
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\nItem {\n"
+        component.setData("import QtQuick\nimport Swift\nItem {\n"
                           "  id: root; width: 800; height: 600\n"
                           "  property alias card: card\n"
                           "  property bool claimedWhileUnarmed\n"
@@ -1492,7 +1585,7 @@ private slots:
                           "  function launch() { UiState.launchHero(card.cover, card.source, false) }\n"
                           "  function flyHome() { UiState.launchReturn(Qt.rect(40, 40, 232, 232), card.cover, card.source, false) }\n"
                           "  function open(): Item {\n"
-                          "    return Qt.createQmlObject('import Swiftify; CollectionHero { width: 800 }', root)\n"
+                          "    return Qt.createQmlObject('import Swift; CollectionHero { width: 800 }', root)\n"
                           "  }\n"
                           "  Component.onCompleted: claimedWhileUnarmed = UiState.claimHero(card)\n"
                           "}", QUrl());
@@ -1502,7 +1595,7 @@ private slots:
         // nothing was clicked, so a hero has nothing to take
         QVERIFY(!object->property("claimedWhileUnarmed").toBool());
 
-        QObject *state = rig.engine.singletonInstance<QObject *>("Swiftify", "UiState");
+        QObject *state = rig.engine.singletonInstance<QObject *>("Swift", "UiState");
         QVERIFY(state);
         auto *cover = object->property("card").value<QObject *>()->property("cover").value<QQuickItem *>();
         QVERIFY(cover);
@@ -1556,7 +1649,7 @@ private slots:
     {
         Rig rig;
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\nItem {\n"
+        component.setData("import QtQuick\nimport Swift\nItem {\n"
                           "    property bool on: false\n"
                           "    property alias box: box\n"
                           "    Rectangle { id: box; width: 40; height: 40; Reveal.shown: parent.on }\n"
@@ -1598,7 +1691,7 @@ private slots:
         rig.settings.setReduceMotion(!performance);
         rig.settings.setPerformanceMode(performance);
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\nItem {\n"
+        component.setData("import QtQuick\nimport Swift\nItem {\n"
                           "    property bool on: false\n"
                           "    property alias box: box\n"
                           "    Rectangle { id: box; width: 40; height: 40; Reveal.shown: parent.on }\n"
@@ -1628,7 +1721,7 @@ private slots:
         Rig rig;
         rig.settings.setReduceMotion(true);
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\nItem {\n"
+        component.setData("import QtQuick\nimport Swift\nItem {\n"
                           "    readonly property real speed: UiState.spinSpeed\n"
                           "    Component.onCompleted: UiState.spinning = true\n"
                           "}\n",
@@ -1652,7 +1745,7 @@ private slots:
         rig.window->setColor(Qt::white);
         const auto draw = [&](const QString &shape, bool keeps) {
             QQmlComponent component(&rig.engine);
-            component.setData(QStringLiteral("import QtQuick\nimport Swiftify\nItem { width: 200; height: 200\n"
+            component.setData(QStringLiteral("import QtQuick\nimport Swift\nItem { width: 200; height: 200\n"
                                              "MaterialShape { x: 20; y: 20; width: 160; height: 160; color: \"black\"; "
                                              "shape: \"%1\"; keepsShape: %2 } }")
                                   .arg(shape, keeps ? QStringLiteral("true") : QStringLiteral("false"))
@@ -1674,7 +1767,7 @@ private slots:
         QCOMPARE(kept, heart);
 
         QQmlComponent stickers(&rig.engine);
-        stickers.setData("import QtQuick\nimport Swiftify\nStickers { width: 400; height: 300; count: 4 }\n", QUrl());
+        stickers.setData("import QtQuick\nimport Swift\nStickers { width: 400; height: 300; count: 4 }\n", QUrl());
         std::unique_ptr<QObject> scatter(stickers.create());
         QVERIFY2(scatter, qPrintable(stickers.errorString()));
         int shapes = 0;
@@ -1690,7 +1783,7 @@ private slots:
     {
         Rig rig;
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\nItem {\n"
+        component.setData("import QtQuick\nimport Swift\nItem {\n"
                           "    width: 400; height: 400\n"
                           "    property alias pill: pill\n"
                           "    property alias clip: clip\n"
@@ -1725,7 +1818,7 @@ private slots:
         rig.window->setColor(Qt::white);
         const auto draw = [&](qreal amplitude) {
             QQmlComponent line(&rig.engine);
-            line.setData(QStringLiteral("import QtQuick\nimport Swiftify\nWavyLine { x: 20; y: 20; width: 200; "
+            line.setData(QStringLiteral("import QtQuick\nimport Swift\nWavyLine { x: 20; y: 20; width: 200; "
                                         "color: \"black\"; thickness: 2; amplitude: %1 }")
                              .arg(amplitude)
                              .toUtf8(),
@@ -1752,7 +1845,7 @@ private slots:
     {
         Rig rig;
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\nDrift { active: true }\n", QUrl());
+        component.setData("import QtQuick\nimport Swift\nDrift { active: true }\n", QUrl());
         std::unique_ptr<QObject> drift(component.create());
         QVERIFY2(drift, qPrintable(component.errorString()));
 
@@ -1784,7 +1877,7 @@ private slots:
         }
         rig.window->setColor(Qt::transparent);
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\nItem { width: 300; height: 200\n"
+        component.setData("import QtQuick\nimport Swift\nItem { width: 300; height: 200\n"
                           "    Rectangle { anchors.fill: parent; color: \"red\"\n"
                           "        layer.enabled: true\n"
                           "        layer.effect: ShaderEffect {\n"
@@ -1817,7 +1910,7 @@ private slots:
     void theShapeCatalogMatchesItsAtlas()
     {
         Rig rig;
-        QObject *shapes = rig.engine.singletonInstance<QObject *>("Swiftify", "Shapes");
+        QObject *shapes = rig.engine.singletonInstance<QObject *>("Swift", "Shapes");
         QVERIFY(shapes);
         const QStringList names = shapes->property("names").toStringList();
         const QImage atlas(QStringLiteral(":/shapes/shape_atlas.png"));
@@ -1837,7 +1930,7 @@ private slots:
         // the shape's own unit square
         const auto draw = [&](const QString &shape, const QString &morphTo, qreal morph) {
             QQmlComponent component(&rig.engine);
-            component.setData(QStringLiteral("import QtQuick\nimport Swiftify\n"
+            component.setData(QStringLiteral("import QtQuick\nimport Swift\n"
                                              "MaterialShape { x: 10; y: 10; width: 200; height: 200; color: \"white\"; "
                                              "shape: \"%1\"; morphTo: \"%2\"; morph: %3 }")
                                   .arg(shape, morphTo).arg(morph).toUtf8(), QUrl());
@@ -1890,7 +1983,7 @@ private slots:
         rig.window->setColor(Qt::transparent);
         const auto draw = [&](const QString &type) {
             QQmlComponent component(&rig.engine);
-            component.setData(QStringLiteral("import QtQuick\nimport QtQuick.Effects\nimport Swiftify\n"
+            component.setData(QStringLiteral("import QtQuick\nimport QtQuick.Effects\nimport Swift\n"
                                              "%1 { x: 60; y: 60; width: 200; height: 200; %2 }")
                                   .arg(type, settings).toUtf8(), QUrl());
             std::unique_ptr<QObject> object(component.create());
@@ -1926,7 +2019,7 @@ private slots:
         }
         rig.window->setColor(Qt::transparent);
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "MaterialShape { x: 100; y: 100; width: 200; height: 200; color: \"white\"; "
                           "shape: \"square\"; spinAngle: 45 }",
                           QUrl());
@@ -1953,7 +2046,7 @@ private slots:
             QSKIP("no gpu to draw the button with");
         }
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "Rectangle { width: 200; height: 200; color: \"white\"\n"
                           "    IconButton { x: 80; y: 80; colBackgroundHover: \"#e0e0e0\" } }",
                           QUrl());
@@ -1984,7 +2077,7 @@ private slots:
         Rig rig;
         rig.playSomething();
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "ListView { width: 800; height: 400; model: Player.upNext\n"
                           "    header: Item { width: 800; height: 40 }\n"
                           "    delegate: SongRow { width: 800; songs: Player.upNext } }",
@@ -2021,6 +2114,33 @@ private slots:
 
     /// with no cover, the players wear the selected theme, whichever it is,
     /// never the pink of the swift app's accent
+    /// the song left from the last run is the player's before the colours
+    /// are made, and they take up its cover all the same
+    void aSongRestoredAtLaunchWearsItsCoverColours()
+    {
+        Rig rig;
+        QTemporaryDir directory;
+        const QString path = directory.filePath(QStringLiteral("red.png"));
+        QImage cover(64, 64, QImage::Format_RGB32);
+        cover.fill(QColor(220, 20, 30));
+        QVERIFY(cover.save(path));
+
+        Song song;
+        song.name = QStringLiteral("Restored");
+        song.artists = QStringLiteral("Artist");
+        song.uri = QUrl::fromLocalFile(QStringLiteral("/music/restored.flac")).toString();
+        song.artworkUrl = QUrl::fromLocalFile(path);
+        song.durationMs = 200'000;
+        rig.player.play(song, {song});
+        Rig::settle();
+        QVERIFY(rig.player.hasSong());
+
+        // made after the song was there, as at launch
+        PlayerStyle late(&rig.player, &rig.theme, &rig.artwork);
+        QTRY_VERIFY_WITH_TIMEOUT(late.primary().red() > late.primary().blue() + 60
+                                     && late.primary().red() > late.primary().green() + 60, 3000);
+    }
+
     void aSongWithoutACoverWearsTheTheme()
     {
         Rig rig;
@@ -2057,7 +2177,7 @@ private slots:
     {
         Rig rig;
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "Item { width: 1000; height: 700\n"
                           "    property alias menu: menu\n"
                           "    StyledMenu { id: menu\n"
@@ -2139,12 +2259,12 @@ private slots:
         Rig rig;
         // the tray's menu is native, and the platform tests run on has none
         rig.settings.setTrayIcon(false);
-        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
+        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swift/qml/Main.qml")));
         std::unique_ptr<QObject> window(component.create());
         QVERIFY2(window, qPrintable(component.errorString()));
         Rig::settle();
         QQmlComponent asker(&rig.engine);
-        asker.setData("import QtQuick\nimport Swiftify\nQtObject {\n"
+        asker.setData("import QtQuick\nimport Swift\nQtObject {\n"
                       "    function newPlaylist() { UiState.beginCreatePlaylist() }\n"
                       "    function newLocalPlaylist() { UiState.createLocalPlaylistRequested(null) }\n"
                       "    function editTrack(target: song) { UiState.editLocalTrackRequested(target) }\n"
@@ -2178,7 +2298,7 @@ private slots:
         Song song;
         song.name = QStringLiteral("Mine");
         song.uri = QStringLiteral("file:///music/mine.mp3");
-        QVERIFY(QMetaObject::invokeMethod(ask.get(), "editTrack", Q_ARG(swiftify::Song, song)));
+        QVERIFY(QMetaObject::invokeMethod(ask.get(), "editTrack", Q_ARG(swift::Song, song)));
         QTRY_VERIFY(opened("LocalTrackEditor_QMLTYPE"));
         QMetaObject::invokeMethod(opened("LocalTrackEditor_QMLTYPE"), "close");
         QTRY_VERIFY(!opened("LocalTrackEditor_QMLTYPE"));
@@ -2269,7 +2389,7 @@ private slots:
         rig.session.beginPlaybackLogin();
         QTRY_COMPARE(browser.opened.size(), 2);
         browser.approve();
-        std::shared_ptr<swiftify::testing::PendingCall> connect;
+        std::shared_ptr<swift::testing::PendingCall> connect;
         QTRY_VERIFY(std::any_of(rig.core.pending.cbegin(), rig.core.pending.cend(),
                                 [](const auto &call) { return call->name == QLatin1StringView("connect"); }));
         rig.core.take(QStringLiteral("connect"))->succeed(QStringLiteral("login"));
@@ -2304,7 +2424,7 @@ private slots:
     {
         Rig rig;
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "Item { width: 400; height: 300\n"
                           "    property alias atAnchor: atAnchor\n"
                           "    property alias atPointer: atPointer\n"
@@ -2337,7 +2457,7 @@ private slots:
         Rig rig;
         rig.playSomething();
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "Item { width: 800; height: 60\n"
                           "    property alias row: row\n"
                           "    property song playing\n"
@@ -2412,7 +2532,7 @@ private slots:
     {
         Rig rig;
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "SpectrumView { kind: SpectrumView.Ring; active: true; width: 400; height: 400 }",
                           QUrl());
         std::unique_ptr<QObject> object(component.create());
@@ -2480,7 +2600,7 @@ private slots:
         // a red circle far bigger than the 100 px card it sits in, over its
         // top left corner, as a genre card's shape is over its top right
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "Item { x: 40; y: 40; width: 100; height: 100\n"
                           "  MaterialShape { x: -80; y: -80; width: 240; height: 240; shape: \"circle\"; color: \"red\";"
                           " parentClipRadius: 24 } }",
@@ -2511,7 +2631,7 @@ private slots:
         // a page filling a rounded sheet edge to edge, as a sticker does
         // at the sheet's corner, capped in blue
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "Item { x: 40; y: 40; width: 200; height: 120\n"
                           "  Rectangle { anchors.fill: parent; color: \"red\" }\n"
                           "  CornerCaps { anchors.fill: parent; radius: 24; color: \"blue\" } }",
@@ -2557,7 +2677,7 @@ private slots:
     {
         Rig rig;
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\nItem { width: 600; height: 300\n"
+        component.setData("import QtQuick\nimport Swift\nItem { width: 600; height: 300\n"
                           "  property alias first: first; property alias again: again; property alias other: other\n"
                           "  Stickers { id: first; anchors.fill: parent; key: \"home\" }\n"
                           "  Stickers { id: again; anchors.fill: parent; key: \"home\" }\n"
@@ -2586,7 +2706,7 @@ private slots:
     {
         Rig rig;
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\nShapeBurst { x: 100; y: 100; kind: \"hearts\" }", QUrl());
+        component.setData("import QtQuick\nimport Swift\nShapeBurst { x: 100; y: 100; kind: \"hearts\" }", QUrl());
         QPointer<QQuickItem> burst(qobject_cast<QQuickItem *>(component.create()));
         QVERIFY2(burst, qPrintable(component.errorString()));
         // as the window's host makes them, from qml, so it may destroy itself
@@ -2846,7 +2966,7 @@ private slots:
 
         // and its editor has no public switch
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\nItem {\n"
+        component.setData("import QtQuick\nimport Swift\nItem {\n"
                           "    property alias editor: editor\n"
                           "    PlaylistEditor { id: editor }\n"
                           "}\n",
@@ -2877,7 +2997,7 @@ private slots:
         Rig rig;
         rig.settings.setTrayIcon(false);
         rig.settings.setPerformanceMode(true);
-        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
+        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swift/qml/Main.qml")));
         std::unique_ptr<QObject> object(component.create());
         QVERIFY2(object, qPrintable(component.errorString()));
         auto *window = qobject_cast<QQuickWindow *>(object.get());
@@ -2908,7 +3028,7 @@ private slots:
     {
         Rig rig;
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "SectionHeader { title: 'Pinned Playlists'; symbol: 'push_pin'; showsSeeAll: true }", QUrl());
         std::unique_ptr<QObject> object(component.create());
         QVERIFY2(object, qPrintable(component.errorString()));
@@ -2956,7 +3076,7 @@ private slots:
         const Playlist playlist = rig.localFiles.createPlaylist(QStringLiteral("Mine"), {}, {}, {});
         rig.library.selectPlaylist(playlist);
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "Item { width: 355; height: 160\n"
                           "Window { id: host; visible: false }\n"
                           "Rectangle { id: page; anchors.fill: parent; color: 'green' }\n"
@@ -2983,6 +3103,247 @@ private slots:
         QVERIFY(search->width() > collapsedWidth);
         QVERIFY(search->x() < actions->x() + actions->width());
         QVERIFY(search->z() > actions->z());
+    }
+
+    /// with a spotify library the toolbar's field searches everything, from
+    /// a playlist too; without one it finds in the playlist
+    /// scrolled by hand, the lyrics stay put while the song moves on, and go
+    /// back to the sung line 2.5 seconds after the last scroll
+    void scrolledLyricsWaitBeforeFollowingAgain()
+    {
+        Rig rig;
+        rig.settings.setPerformanceMode(true);
+        QByteArray lrc;
+        for (int line = 0; line < 60; ++line) {
+            lrc += QStringLiteral("[%1:%2.00]line %3\n").arg(line * 2 / 60, 2, 10, QLatin1Char('0'))
+                       .arg(line * 2 % 60, 2, 10, QLatin1Char('0')).arg(line).toUtf8();
+        }
+        QFile lyrics(rig.directory.filePath(QStringLiteral("long.lrc")));
+        QVERIFY(lyrics.open(QIODevice::WriteOnly));
+        lyrics.write(lrc);
+        lyrics.close();
+        Song song;
+        song.uri = QUrl::fromLocalFile(rig.directory.filePath(QStringLiteral("long.flac"))).toString();
+        song.durationMs = 200'000;
+        rig.player.play(song, {song});
+        Rig::settle();
+        if (auto call = rig.core.take(QStringLiteral("playFile"))) {
+            call->succeed();
+        }
+        Rig::settle();
+        QVERIFY(rig.player.lyricsSynchronized());
+
+        const auto panel = rig.show(QStringLiteral("ImmersiveLyrics"));
+        QVERIFY(panel);
+        auto *list = panel->findChild<QQuickItem *>(QStringLiteral("immersiveLyricsList"));
+        QVERIFY(list);
+        Rig::settle();
+        rig.render();
+
+        // a few notches of the wheel down the column
+        const QPointF centre = list->mapToScene(QPointF(list->width() / 2, list->height() / 2));
+        for (int notch = 0; notch < 4; ++notch) {
+            QWheelEvent wheel(centre, centre, QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
+                              Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(rig.window.get(), &wheel);
+        }
+        QTRY_VERIFY(list->property("browsing").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!list->property("moving").toBool(), 3000);
+        const qreal readHere = list->property("contentY").toReal();
+
+        // the song moves on, the column stays where it was read
+        rig.player.seek(80'000);
+        Rig::settle();
+        QCOMPARE(rig.player.activeLyricIndex(), 40);
+        QTest::qWait(1500);
+        QCOMPARE(list->property("contentY").toReal(), readHere);
+        QVERIFY(list->property("browsing").toBool());
+
+        // and goes back to the sung line once left alone
+        QTRY_VERIFY_WITH_TIMEOUT(!list->property("browsing").toBool(), 2500);
+        QTRY_VERIFY(list->property("contentY").toReal() > readHere + 200);
+    }
+
+    /// items by name down the visual tree, which delegates hang in though
+    /// they are no QObject's children
+    static QList<QQuickItem *> itemsNamed(QQuickItem *root, const QString &name)
+    {
+        QList<QQuickItem *> found;
+        if (root->objectName() == name) {
+            found.append(root);
+        }
+        for (QQuickItem *child : root->childItems()) {
+            found += itemsNamed(child, name);
+        }
+        return found;
+    }
+
+    void aJamLinkGivesItsCode()
+    {
+        QCOMPARE(JamSession::codeFrom(QStringLiteral("https://open.spotify.com/socialsession/5V5Ff07RVNVynGY6GnkWGO?si=abc")),
+                 QStringLiteral("5V5Ff07RVNVynGY6GnkWGO"));
+        QCOMPARE(JamSession::codeFrom(QStringLiteral(" spotify:socialsession:5V5Ff07RVNVynGY6GnkWGO ")),
+                 QStringLiteral("5V5Ff07RVNVynGY6GnkWGO"));
+        QCOMPARE(JamSession::codeFrom(QStringLiteral("hm://social-connect/v2/sessions/join/5V5Ff07RVNVynGY6GnkWGO")),
+                 QStringLiteral("5V5Ff07RVNVynGY6GnkWGO"));
+        QCOMPARE(JamSession::codeFrom(QStringLiteral("5V5Ff07RVNVynGY6GnkWGO")), QStringLiteral("5V5Ff07RVNVynGY6GnkWGO"));
+        QCOMPARE(JamSession::codeFrom(QStringLiteral("hello there")), QString());
+    }
+
+    /// a jam started, shown with its people and link, a song sent to its
+    /// host's player, and the jam ended: each the request spotify takes
+    void aJamStartsTakesSongsAndEnds()
+    {
+        Rig rig;
+        rig.playSomething();
+        rig.settings.setImmersivePlayerPanel(QStringLiteral("jam"));
+        const auto player = rig.show(QStringLiteral("ImmersivePlayer"));
+        QVERIFY(player);
+        QVERIFY(!rig.jam.isActive());
+
+        rig.jam.start();
+        Rig::settle();
+        auto call = rig.core.take(QStringLiteral("jam"));
+        QVERIFY(call);
+        QCOMPARE(call->argument.section(u'\n', 0, 0),
+                 QStringLiteral("GET social-connect/v2/sessions/current_or_new?activate=true"));
+        call->succeed(QStringLiteral(R"(200
+{"session_id":"s1","join_session_token":"CODE123456","session_owner_id":"u1","is_session_owner":true,
+ "hostActiveDeviceId":"host1","maxMemberCount":32,
+ "host_device_info":{"device_id":"host1","device_name":"iPhone","device_type":"SMARTPHONE"},
+ "session_members":[{"id":"u2","display_name":"Guest","is_current_user":false},
+                    {"id":"u1","display_name":"Me","is_current_user":true,"is_controlling":true}]})"));
+        Rig::settle();
+        QVERIFY(rig.jam.isActive());
+        QVERIFY(rig.jam.isOwner());
+        QCOMPARE(rig.jam.hostDeviceName(), QStringLiteral("iPhone"));
+        QCOMPARE(rig.jam.inviteLink(), QStringLiteral("https://open.spotify.com/socialsession/CODE123456"));
+        QCOMPARE(rig.jam.members()->count(), 2);
+        // the host first
+        QCOMPARE(rig.jam.members()->data(rig.jam.members()->index(0), JamMemberModel::NameRole).toString(),
+                 QStringLiteral("Me"));
+        // the panel shows the jam
+        QTRY_VERIFY(!itemsNamed(player.get(), QStringLiteral("jamActive")).isEmpty());
+        QTRY_VERIFY(itemsNamed(player.get(), QStringLiteral("jamActive")).first()->isVisible());
+
+        Song song;
+        song.name = QStringLiteral("Mountain");
+        song.uri = QStringLiteral("spotify:track:7tqhbajSfrz2F7E1Z75ASX");
+        QVERIFY(rig.jam.canAdd(song));
+        Song local;
+        local.uri = QUrl::fromLocalFile(QStringLiteral("/music/a.flac")).toString();
+        QVERIFY(!rig.jam.canAdd(local));
+        QSignalSpy added(&rig.jam, &JamSession::songAdded);
+        rig.jam.addSong(song);
+        Rig::settle();
+        call = rig.core.take(QStringLiteral("jam"));
+        QVERIFY(call);
+        QCOMPARE(call->argument, QStringLiteral("DEVICE"));
+        call->succeed(QStringLiteral("200\nme-device"));
+        Rig::settle();
+        call = rig.core.take(QStringLiteral("jam"));
+        QVERIFY(call);
+        // the account's own jam: straight to its host's player
+        QCOMPARE(call->argument.section(u'\n', 0, 0),
+                 QStringLiteral("POST connect-state/v1/player/command/from/me-device/to/host1"));
+        const QJsonObject command = QJsonDocument::fromJson(call->argument.section(u'\n', 1).toUtf8())
+                                        .object().value(QStringLiteral("command")).toObject();
+        QCOMPARE(command.value(QStringLiteral("endpoint")).toString(), QStringLiteral("add_to_queue"));
+        QCOMPARE(command.value(QStringLiteral("track")).toObject().value(QStringLiteral("uri")).toString(), song.uri);
+        call->succeed(QStringLiteral("200\n{\"ack_id\":\"x\"}"));
+        Rig::settle();
+        QCOMPARE(added.count(), 1);
+
+        // the host ends it for everyone
+        rig.jam.leave();
+        Rig::settle();
+        call = rig.core.take(QStringLiteral("jam"));
+        QVERIFY(call);
+        QCOMPARE(call->argument.section(u'\n', 0, 0), QStringLiteral("DELETE social-connect/v2/sessions/s1"));
+        call->succeed(QStringLiteral("200\n{}"));
+        Rig::settle();
+        QVERIFY(!rig.jam.isActive());
+        QTRY_VERIFY(!itemsNamed(player.get(), QStringLiteral("jamActive")).first()->isVisible());
+    }
+
+    /// the panel bar's glyphs unfold to show their names under the pointer
+    void theImmersiveBarUnfoldsNamesOnHover()
+    {
+        Rig rig;
+        rig.playSomething();
+        const auto player = rig.show(QStringLiteral("ImmersivePlayer"));
+        QVERIFY(player);
+        auto *switcher = player->findChild<QQuickItem *>(QStringLiteral("immersiveSwitcher"));
+        QVERIFY(switcher);
+        Rig::settle();
+        rig.render();
+        const qreal folded = switcher->width();
+        const QList<QQuickItem *> names = itemsNamed(switcher, QStringLiteral("segmentName"));
+        QCOMPARE(names.size(), 7);
+        for (QQuickItem *name : names) {
+            QCOMPARE(name->width(), 0.0);
+        }
+        // over the first glyph, the artwork's
+        const QPointF over = switcher->mapToScene(QPointF(24, switcher->height() / 2));
+        QTest::mouseMove(rig.window.get(), over.toPoint());
+        QTRY_VERIFY(names.first()->width() > 20);
+        // the row lays out again as a frame is drawn
+        QTRY_VERIFY((rig.render(), switcher->width() > folded + 20));
+        // and folds away once the pointer leaves
+        QTest::mouseMove(rig.window.get(), QPoint(5, rig.window->height() - 5));
+        QTRY_COMPARE(names.first()->width(), 0.0);
+    }
+
+    void theToolbarSearchesEverythingFromAnyPage()
+    {
+        Rig rig;
+        const Playlist playlist = rig.localFiles.createPlaylist(QStringLiteral("Mix"), {}, {}, {});
+        rig.library.selectPlaylist(playlist);
+        QQmlComponent component(&rig.engine);
+        component.setData("import QtQuick\nimport Swift\n"
+                          "Item { width: 900; height: 160\n"
+                          "Window { id: host; visible: false }\n"
+                          "TopBar { objectName: 'bar'; width: parent.width; window: host } }", QUrl());
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *holder = qobject_cast<QQuickItem *>(object.get());
+        holder->setParentItem(rig.window->contentItem());
+        auto *bar = holder->findChild<QQuickItem *>(QStringLiteral("bar"));
+        auto *search = holder->findChild<QQuickItem *>(QStringLiteral("toolbarSearch"));
+        QVERIFY(bar && search);
+        Rig::settle();
+
+        // no library: the playlist is searched, and nothing else happens
+        search->setProperty("text", QStringLiteral("dawn"));
+        QCOMPARE(rig.library.playlistFilterQuery(), QStringLiteral("dawn"));
+        QCOMPARE(rig.library.page(), LibraryStore::Page::Playlist);
+
+        bar->setProperty("canSearchSpotify", true);
+        Rig::settle();
+        // the playlist is not left filtered, and the field starts empty
+        QCOMPARE(rig.library.playlistFilterQuery(), QString());
+        QCOMPARE(search->property("text").toString(), QString());
+        QCOMPARE(search->property("placeholder").toString(), QStringLiteral("Search Spotify"));
+
+        search->setProperty("text", QStringLiteral("drake"));
+        Rig::settle();
+        QCOMPARE(rig.library.page(), LibraryStore::Page::Search);
+        QCOMPARE(rig.library.searchQuery(), QStringLiteral("drake"));
+        QCOMPARE(search->property("text").toString(), QStringLiteral("drake"));
+        QCOMPARE(rig.library.playlistFilterQuery(), QString());
+
+        // back on a playlist the field is empty for a new search, and it is
+        // still there on the home page
+        rig.library.selectPlaylist(playlist);
+        Rig::settle();
+        QCOMPARE(search->property("text").toString(), QString());
+        rig.library.showHome();
+        Rig::settle();
+        QVERIFY(search->isVisible());
+        search->setProperty("text", QStringLiteral("kanye"));
+        Rig::settle();
+        QCOMPARE(rig.library.page(), LibraryStore::Page::Search);
+        QCOMPARE(rig.library.searchQuery(), QStringLiteral("kanye"));
     }
 
     void narrowCollectionActionsStayWithinTheirHero()
@@ -3017,7 +3378,7 @@ private slots:
         rig.settings.setPerformanceMode(true);
         rig.settings.setShowWindowControls(true);
         rig.settings.setWindowControlsOnRight(false);
-        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/Main.qml")));
+        QQmlComponent component(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swift/qml/Main.qml")));
         std::unique_ptr<QObject> object(component.create());
         QVERIFY2(object, qPrintable(component.errorString()));
         auto *window = qobject_cast<QQuickWindow *>(object.get());
@@ -3062,7 +3423,7 @@ private slots:
         QCOMPARE(inspector->property("y").toReal(), 8.0);
 
         // Verify SettingsPages Appearance toggle grays out when window deco is off
-        QQmlComponent settingsComponent(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swiftify/qml/settings/SettingsPages.qml")));
+        QQmlComponent settingsComponent(&rig.engine, QUrl(QStringLiteral("qrc:/qt/qml/Swift/qml/settings/SettingsPages.qml")));
         std::unique_ptr<QObject> settingsObject(settingsComponent.create());
         QVERIFY2(settingsObject, qPrintable(settingsComponent.errorString()));
         settingsObject->setProperty("page", 4);
@@ -3175,7 +3536,7 @@ private slots:
         const Playlist playlist = rig.localFiles.createPlaylist(QStringLiteral("Mine"), {}, {}, {});
         rig.library.selectPlaylist(playlist);
         QQmlComponent component(&rig.engine);
-        component.setData("import QtQuick\nimport Swiftify\n"
+        component.setData("import QtQuick\nimport Swift\n"
                           "Item { width: 1280; height: 160\n"
                           "Window { id: host; visible: false }\n"
                           "Rectangle { id: page; anchors.fill: parent }\n"
@@ -3288,7 +3649,7 @@ private slots:
     void views_data()
     {
         QTest::addColumn<QString>("type");
-        for (const char *type : {"SoundPanel", "SleepTimerPanel", "ImmersiveQueue", "ImmersiveLyrics", "SegmentedControl",
+        for (const char *type : {"SoundPanel", "SleepTimerPanel", "PitchPanel", "ImmersiveQueue", "ImmersiveLyrics", "SegmentedControl",
                                  "StyledSwitch", "RollingText", "PlayerBar", "LyricsPanel", "QueuePanel", "Sidebar",
                                  "PageHost", "HomeView", "SearchView", "ArtistView", "AlbumView", "PlaylistView", "PlaylistsView", "SavedSongsView", "LocalFilesView", "LocalTracksView", "StartupView",
                                  "SetupView", "CompactMeter", "MaterialShape", "ShapeIcon", "SquiggleRing", "WavyLine",

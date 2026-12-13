@@ -18,9 +18,9 @@
 #include <algorithm>
 #include <chrono>
 
-namespace swiftify {
+namespace swift {
 
-Q_LOGGING_CATEGORY(lcLibrary, "swiftify.library")
+Q_LOGGING_CATEGORY(lcLibrary, "swift.library")
 
 namespace {
 
@@ -148,6 +148,20 @@ LibraryStore::LibraryStore(SpotifySession *session, Settings *settings, ErrorCen
     connect(m_savedSongs, &SongListModel::countChanged, this, &LibraryStore::savedSongTotalChanged);
     m_session->setInitialLibraryLoader([this] { return loadInitialLibrary(); });
     connect(m_session, &SpotifySession::loggedOut, this, &LibraryStore::reset);
+    // spotify's library and jellyfin's are two libraries: nothing of the one
+    // stays on screen, or in the lists kept on disk, once the other is in use
+    connect(m_session, &SpotifySession::libraryReplaced, this, [this] {
+        reset();
+        if (m_session->hasLibraryToken()) {
+            detach(loadInitialLibrary());
+        }
+    });
+    // a spotify logout empties the library, and jellyfin's is still there
+    connect(m_session, &SpotifySession::loggedOut, this, [this] {
+        if (m_session->usesJellyfin() && m_session->hasLibraryToken()) {
+            detach(loadInitialLibrary());
+        }
+    });
 }
 
 LibraryStore::~LibraryStore()
@@ -739,10 +753,16 @@ QCoro::Task<> LibraryStore::runArtistLoad(Artist artist, CancelToken token)
         QList<Song> topSongs;
         bool topSongsLoaded = false;
         try {
-            co_await m_session->ensureFreshPlaybackConnection();
-            throwIfCancelled(token);
-            topSongs = songsFromTopTracks(
-                co_await m_session->core()->artistTopTracksJson(QStringLiteral("spotify:artist:%1").arg(artist.id)));
+            if (m_session->usesJellyfin()) {
+                topSongs = co_await m_session->withLibraryAccessToken<QList<Song>>([this, artist](QString accessToken) {
+                    return m_session->jellyfin()->api().artistTopSongs(artist, accessToken);
+                });
+            } else {
+                co_await m_session->ensureFreshPlaybackConnection();
+                throwIfCancelled(token);
+                topSongs = songsFromTopTracks(
+                    co_await m_session->core()->artistTopTracksJson(QStringLiteral("spotify:artist:%1").arg(artist.id)));
+            }
             topSongsLoaded = true;
         } catch (const SpotifyError &error) {
             qCWarning(lcLibrary).noquote() << "loading top songs for" << artist.name << ':' << error.message();
@@ -891,7 +911,7 @@ QCoro::Task<> LibraryStore::runSearch(QString query, CancelToken token)
 
 void LibraryStore::recordSearchPlayback(const Song &song)
 {
-    QList<Song> history = m_searchHistory->songs();
+    QList<Song> history = m_searchHistoryAll;
     history.removeIf([&](const Song &item) { return item.uri == song.uri; });
     history.prepend(song);
     if (history.size() > kSearchHistoryLimit) {
@@ -903,20 +923,32 @@ void LibraryStore::recordSearchPlayback(const Song &song)
 
 void LibraryStore::clearSearchHistory()
 {
-    setSearchHistory({});
+    // the other source's stays
+    QList<Song> kept = m_searchHistoryAll;
+    kept.removeIf([this](const Song &song) { return song.isJellyfin() == m_session->usesJellyfin(); });
+    setSearchHistory(kept);
     persistSearchHistory();
 }
 
 void LibraryStore::setSearchHistory(const QList<Song> &songs)
 {
-    m_searchHistory->setSongs(songs);
-    m_searchHistoryPreview->setSongs(songs.mid(0, 8));
+    m_searchHistoryAll = songs;
+    // kept for both sources, shown for the one in use: a spotify song is
+    // nothing jellyfin can play, nor the other way round
+    QList<Song> shown;
+    for (const Song &song : songs) {
+        if (song.isJellyfin() == m_session->usesJellyfin()) {
+            shown.append(song);
+        }
+    }
+    m_searchHistory->setSongs(shown);
+    m_searchHistoryPreview->setSongs(shown.mid(0, 8));
 }
 
 void LibraryStore::persistSearchHistory()
 {
     QJsonArray array;
-    for (const Song &song : m_searchHistory->songs()) {
+    for (const Song &song : std::as_const(m_searchHistoryAll)) {
         array.append(song.toJson());
     }
     m_settings->setValue(kSearchHistoryKey, QJsonDocument(array).toJson(QJsonDocument::Compact));
@@ -1074,7 +1106,9 @@ QCoro::Task<> LibraryStore::loadPlaylists()
         const QList<Playlist> playlists = co_await m_session->withLibraryAccessToken<QList<Playlist>>(
             [this](QString accessToken) { return m_session->webApi().playlists(accessToken); });
         setPlaylistList(playlists);
-        m_session->setLibraryStatus(QStringLiteral("Connected"));
+        if (!m_session->usesJellyfin()) {
+            m_session->setLibraryStatus(QStringLiteral("Connected"));
+        }
     } catch (const Cancelled &) {
     } catch (const SpotifyError &error) {
         reportError(QStringLiteral("Loading playlists"), error.message());
@@ -1302,7 +1336,8 @@ QCoro::Task<> LibraryStore::runRemove(Song song, Playlist playlist)
 QString LibraryStore::reorderFailureMessage(const QString &message, bool forbidden, const Playlist &playlist) const
 {
     // spotify answers a refused reorder with the bare word "forbidden".
-    if (!forbidden) {
+    // jellyfin's refusal is worded already
+    if (!forbidden || m_session->usesJellyfin()) {
         return message;
     }
     if (playlist.ownerId != m_profile.id) {
@@ -1646,6 +1681,7 @@ void LibraryStore::reset()
     m_searchPlaylists->setItems({});
     m_savedUris.clear();
     ++m_savedRevision;
+    setSearchHistory(m_searchHistoryAll);
 
     m_history.clear();
     m_restoreTarget.reset();
@@ -1665,4 +1701,4 @@ void LibraryStore::reset()
     emit playlistViewChanged();
 }
 
-} // namespace swiftify
+} // namespace swift

@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // the error banner (ErrorBanner in the swift app) as a material snackbar: an
 // error container with selectable text and a close button. it goes on its own
@@ -59,7 +59,7 @@ Item {
 
         TextEdit {
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, 440)
+            width: Math.min(implicitWidth, App.mobile ? 240 : 440)
             text: root.message
             readOnly: true
             selectByMouse: true

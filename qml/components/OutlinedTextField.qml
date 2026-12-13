@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // a material outlined text field, with its label as the placeholder.
 Rectangle {
@@ -83,7 +83,26 @@ Rectangle {
         selectedTextColor: Appearance.colors.onPrimary
         font.family: Appearance.fontFamily
         font.pixelSize: Appearance.fontSize.small
-        onTextChanged: if (activeFocus) root.textEdited()
+        // android's keyboard types its enter key as a line break, and a paste
+        // may bring one along: a field of one line takes neither
+        property string line
+        onTextChanged: {
+            if (root.maximumLines === 1) {
+                const at = text.search(/[\n\r\u2028\u2029]/)
+                if (at >= 0) {
+                    const typed = text.slice(0, at) + text.slice(at + 1) === line
+                    input.remove(at, at + 1)
+                    if (typed) {
+                        root.accepted()
+                    }
+                    return
+                }
+                line = text
+            }
+            if (activeFocus) {
+                root.textEdited()
+            }
+        }
         Keys.onReturnPressed: (event) => {
             if (root.maximumLines > 1 && (event.modifiers & Qt.ShiftModifier)) {
                 event.accepted = false

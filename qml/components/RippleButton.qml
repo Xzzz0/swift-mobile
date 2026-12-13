@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Templates as T
-import Swiftify
+import Swift
 
 // end4's RippleButton: a state-layer background that tints on hover, ripples on
 // press and can be toggled. right and middle clicks are reported separately.
@@ -97,6 +97,8 @@ T.AbstractButton {
     }
 
     TapHandler {
+        // a finger has no buttons, and would count as any of them
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         acceptedButtons: Qt.RightButton | Qt.MiddleButton
         gesturePolicy: TapHandler.WithinBounds
         onTapped: (eventPoint, button) => {

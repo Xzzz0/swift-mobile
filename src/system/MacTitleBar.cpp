@@ -4,7 +4,7 @@
 #include "system/macos/MacWindow.h"
 #endif
 
-namespace swiftify {
+namespace swift {
 
 MacTitleBar::MacTitleBar(QObject *parent)
     : QObject(parent)
@@ -41,4 +41,4 @@ void MacTitleBar::apply()
 #endif
 }
 
-} // namespace swiftify
+} // namespace swift

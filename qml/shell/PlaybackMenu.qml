@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // the macos playback menu, which on linux lives behind the top bar's overflow
 // button. labels follow the player's state, as the menu bar's did.
@@ -38,20 +38,30 @@ StyledMenu {
         enabled: Player.hasSong
         onTriggered: Player.seekBy(-10000)
     }
-    StyledMenuSeparator {}
+    StyledMenuSeparator {
+        // a phone has keys for the volume
+        visible: !App.mobile
+        height: visible ? implicitHeight : 0
+    }
     StyledMenuItem {
+        visible: !App.mobile
+        height: visible ? implicitHeight : 0
         text: qsTr("Increase Volume")
         symbol: "volume_up"
         enabled: Session.connected
         onTriggered: Player.adjustVolume(0.05)
     }
     StyledMenuItem {
+        visible: !App.mobile
+        height: visible ? implicitHeight : 0
         text: qsTr("Decrease Volume")
         symbol: "volume_down"
         enabled: Session.connected
         onTriggered: Player.adjustVolume(-0.05)
     }
     StyledMenuItem {
+        visible: !App.mobile
+        height: visible ? implicitHeight : 0
         text: Player.volume <= 0.01 ? qsTr("Unmute") : qsTr("Mute")
         symbol: Player.volume <= 0.01 ? "volume_up" : "volume_off"
         enabled: Session.connected

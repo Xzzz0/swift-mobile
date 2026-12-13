@@ -15,7 +15,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace swiftify {
+namespace swift {
 
 namespace {
 
@@ -438,4 +438,4 @@ QSGNode *MaterialShapeItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeDat
     return node;
 }
 
-} // namespace swiftify
+} // namespace swift

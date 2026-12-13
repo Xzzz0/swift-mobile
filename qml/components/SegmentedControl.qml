@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // material 3 segmented buttons, drawn the way end4 draws its tab groups: a
 // pill track, and the choice as a filled pill that slides to the chosen
@@ -21,10 +21,24 @@ Item {
     property real iconSize: 20
     /// 0 sizes each segment to its content
     property real segmentWidth: 0
+    /// a segment with only a glyph unfolds sideways under the pointer to
+    /// show its name, in place of a tooltip
+    property bool expandOnHover: false
     readonly property real inset: 4
 
     /// a segment was chosen; the owner decides whether currentIndex follows
     signal activated(int index)
+
+    /// a width for the segments to share out between them, or 0 for their own
+    property real fillWidth: 0
+    readonly property real naturalWidth: {
+        let sum = 2 * inset
+        for (let index = 0; index < repeater.count; ++index) {
+            sum += repeater.itemAt(index)?.implicitWidth ?? 0
+        }
+        return sum
+    }
+    readonly property real stretch: repeater.count > 0 ? Math.max(0, fillWidth - naturalWidth) / repeater.count : 0
 
     implicitWidth: row.implicitWidth + 2 * inset
     implicitHeight: segmentHeight + 2 * inset
@@ -40,12 +54,26 @@ Item {
     Component.onCompleted: {
         placedIndex = currentIndex
         selectedSegment = currentIndex >= 0 ? repeater.itemAt(currentIndex) : null
-        Qt.callLater(() => root.built = true)
+        // a page replaced as soon as it was built takes this with it
+        Qt.callLater(() => {
+            if (root)
+                root.built = true
+        })
     }
     onCurrentIndexChanged: {
         sliding = built && placedIndex >= 0 && currentIndex >= 0
         placedIndex = currentIndex
         selectedSegment = currentIndex >= 0 ? repeater.itemAt(currentIndex) : null
+        if (sliding) {
+            slid.restart()
+        }
+    }
+    // the pill slides only on its way to another segment; a segment unfolding
+    // under the pointer resizes it as it goes, without a lagging spring
+    Timer {
+        id: slid
+        interval: Appearance.motion(500) + 50
+        onTriggered: root.sliding = false
     }
 
     Rectangle {
@@ -146,7 +174,7 @@ Item {
                 readonly property bool selected: index === root.currentIndex
                 readonly property color foreground: selected ? root.selectedContentColor : root.contentColor
 
-                width: root.segmentWidth > 0 ? root.segmentWidth : implicitWidth
+                width: root.segmentWidth > 0 ? root.segmentWidth : implicitWidth + root.stretch
                 height: root.segmentHeight
                 leftPadding: root.horizontalPadding
                 rightPadding: root.horizontalPadding
@@ -159,17 +187,55 @@ Item {
                 // its tint and ripple are drawn under the pill (tints)
                 colBackgroundHover: "transparent"
                 rippleEnabled: false
-                tooltip: modelData.tooltip
+                tooltip: root.expandOnHover ? "" : modelData.tooltip
                 onClicked: root.activated(index)
+                // unfolds to show its name while the pointer is on it
+                readonly property bool unfolded: root.expandOnHover && hovered && modelData.text.length === 0
+                                                 && modelData.tooltip.length > 0
 
                 contentItem: Item {
-                    implicitWidth: content.implicitWidth
+                    // the name sits beside the row, not in it: a row passes
+                    // over what starts with no width, and the name starts folded
+                    implicitWidth: content.implicitWidth + nameBox.width
                     implicitHeight: content.implicitHeight
+
+                    // the name, unfolding beside the glyph
+                    Item {
+                        id: nameBox
+                        objectName: "segmentName"
+                        x: content.x + content.width
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: root.expandOnHover && width > 0.5
+                        clip: true
+                        width: segment.unfolded ? name.implicitWidth : 0
+                        height: name.implicitHeight
+
+                        Behavior on width {
+                            enabled: !Appearance.reduceMotion
+                            ElementMove {}
+                        }
+
+                        StyledText {
+                            id: name
+                            leftPadding: 7
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: segment.modelData.tooltip
+                            font.pixelSize: Appearance.fontSize.smallie
+                            font.weight: Font.Medium
+                            color: segment.foreground
+                            opacity: segment.unfolded ? 1 : 0
+
+                            Behavior on opacity {
+                                NumberAnimation { duration: Appearance.duration(160) }
+                            }
+                        }
+                    }
 
                     Row {
                         id: content
-                        anchors.centerIn: parent
-                        spacing: 6
+                        x: (parent.width - parent.implicitWidth) / 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: segment.modelData.text.length > 0 ? 6 : 0
 
                         MaterialSymbol {
                             anchors.verticalCenter: parent.verticalCenter

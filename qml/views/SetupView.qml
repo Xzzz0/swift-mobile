@@ -1,49 +1,163 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import Swiftify
+import Swift
 
-// connecting the library and playback for the first time (SpotifySetupView)
+// the first start: which of spotify and a jellyfin server the music comes
+// from, and then the steps of the one chosen, with the way back to the
+// question always in sight (UiState.setupService).
 Flickable {
     id: root
 
-    // pages run up under the top bar, which floats over them with no
-    // background of its own; they start below it
-    topMargin: Appearance.sizes.topBarHeight
+    readonly property string service: UiState.setupService
+    readonly property bool asking: service.length === 0
+    readonly property real sideMargin: App.mobile ? 20 : 36
 
-    contentHeight: Math.max(height, column.implicitHeight + 72)
+    function choose(service: string) {
+        Jellyfin.active = service === "jellyfin"
+        UiState.setupService = service
+    }
+
+    // a phone gives this the whole screen; elsewhere it starts below the top
+    // bar, which floats over the page with no background of its own
+    topMargin: App.mobile ? UiState.safeTop : Appearance.sizes.topBarHeight
+    // android tells the status bar's height only once the first page stands
+    onTopMarginChanged: if (contentY <= 0) contentY = -topMargin
+    // the keyboard takes the lower half of a phone
+    bottomMargin: Math.max(UiState.safeBottom, UiState.keyboardHeight)
+    contentHeight: Math.max(height - topMargin - bottomMargin, column.y + column.implicitHeight + 24)
     boundsBehavior: Flickable.StopAtBounds
-    ScrollBar.vertical: StyledScrollBar { topPadding: 3 + Appearance.sizes.topBarHeight }
+    ScrollBar.vertical: StyledScrollBar { topPadding: 3 + root.topMargin }
+
+    // a login half done, or one the server no longer takes, goes on where it
+    // was rather than asking again
+    Component.onCompleted: {
+        if (UiState.setupService.length > 0) {
+            return
+        }
+        if (Jellyfin.active && Jellyfin.server.length > 0) {
+            UiState.setupService = "jellyfin"
+        } else if (!Jellyfin.active && (Session.libraryConnected || Session.connected || Session.libraryClientId.length > 0)) {
+            UiState.setupService = "spotify"
+        }
+    }
+
+    onServiceChanged: {
+        contentY = -topMargin
+        if (!Appearance.performanceMode) {
+            arrive.restart()
+        }
+    }
+    ParallelAnimation {
+        id: arrive
+        NumberAnimation { target: column; property: "opacity"; from: 0; to: 1; duration: 220; easing.type: Easing.OutCubic }
+        NumberAnimation { target: slide; property: "x"; from: root.asking ? -36 : 36; to: 0; duration: Appearance.motion(380); easing.type: Easing.BezierSpline; easing.bezierCurve: Appearance.curves.emphasizedDecel }
+    }
+
+    // the field being typed in stays clear of the keyboard
+    Connections {
+        target: UiState
+        function onKeyboardHeightChanged() {
+            const field = root.Window.activeFocusItem
+            if (UiState.keyboardHeight > 0 && field) {
+                const top = field.mapToItem(root.contentItem, 0, 0).y
+                const seen = root.height - root.topMargin - UiState.keyboardHeight
+                root.contentY = Math.max(-root.topMargin, Math.min(root.contentHeight - root.height + root.bottomMargin,
+                                                                   top - root.topMargin - seen / 3))
+            }
+        }
+    }
+
+    component Choice: RippleButton {
+        id: choice
+
+        property string symbol
+        property string shape
+        property string detail
+
+        width: parent ? parent.width : 0
+        implicitHeight: Math.max(108, words.implicitHeight + 40)
+        buttonRadius: Appearance.rounding.veryLarge
+        colBackground: Appearance.colors.surfaceContainerHigh
+        colBackgroundHover: Appearance.colors.secondaryContainer
+
+        contentItem: Item {
+            ShapeIcon {
+                id: choiceIcon
+                x: 8
+                anchors.verticalCenter: parent.verticalCenter
+                size: 60
+                iconSize: 30
+                shape: choice.shape
+                symbol: choice.symbol
+                hovered: choice.hovered
+                color: Appearance.colors.primary
+                iconColor: Appearance.colors.onPrimary
+            }
+            Column {
+                id: words
+                anchors.left: choiceIcon.right
+                anchors.leftMargin: 18
+                anchors.right: go.left
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 3
+
+                TitleText {
+                    text: choice.text
+                    font.pixelSize: Appearance.fontSize.huge
+                }
+                StyledText {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: choice.detail
+                    color: Appearance.colors.onSurfaceVariant
+                }
+            }
+            MaterialSymbol {
+                id: go
+                anchors.right: parent.right
+                anchors.rightMargin: 4
+                anchors.verticalCenter: parent.verticalCenter
+                text: "chevron_right"
+                iconSize: 24
+                color: Appearance.colors.onSurfaceVariant
+            }
+        }
+    }
 
     component Step: Row {
         id: step
         property int number
         property string title
         property string detail
+        default property alias content: extra.data
 
-        spacing: 12
+        spacing: 14
         width: parent ? parent.width : 560
 
         Rectangle {
-            width: 26
-            height: 26
-            radius: 13
-            color: Appearance.colors.primary
+            width: 28
+            height: 28
+            radius: 14
+            color: Appearance.colors.secondaryContainer
 
             StyledText {
                 anchors.centerIn: parent
                 text: step.number
                 font.weight: Font.Bold
                 font.pixelSize: Appearance.fontSize.smallie
-                color: Appearance.colors.onPrimary
+                color: Appearance.colors.onSecondaryContainer
             }
         }
-
         Column {
-            width: step.width - 38
-            spacing: 2
+            width: step.width - 42
+            spacing: 4
 
             StyledText {
+                width: parent.width
+                topPadding: 3
+                wrapMode: Text.Wrap
                 text: step.title
                 font.pixelSize: Appearance.fontSize.normal
                 font.weight: Font.DemiBold
@@ -53,146 +167,211 @@ Flickable {
                 text: step.detail
                 wrapMode: Text.Wrap
                 color: Appearance.colors.onSurfaceVariant
-                font.pixelSize: Appearance.fontSize.smallie
+                font.pixelSize: Appearance.fontSize.small
+            }
+            Column {
+                id: extra
+                width: parent.width
+                topPadding: 4
+                spacing: 4
             }
         }
     }
 
     Stickers {
+        y: -root.topMargin
         width: root.width
-        height: Math.max(root.height, column.y + column.height)
+        height: Math.max(root.height, root.contentHeight + root.topMargin)
         key: "setup"
         count: 6
+    }
+
+    ToolbarButton {
+        objectName: "setupBack"
+        x: root.sideMargin - 6
+        y: 12
+        visible: !root.asking
+        z: 2
+        effect: ToolbarButton.NudgeLeft
+        symbol: "arrow_back"
+        onClicked: UiState.setupService = ""
+        tooltip: qsTr("Back")
     }
 
     Column {
         id: column
         anchors.horizontalCenter: parent.horizontalCenter
-        y: Math.max(36, (root.height - implicitHeight) / 2)
-        width: Math.min(560, root.width - 72)
+        y: root.asking ? Math.max(48, (root.height - root.topMargin - root.bottomMargin - implicitHeight) * 0.4) : 78
+        width: Math.min(520, root.width - 2 * root.sideMargin)
         spacing: 20
+        transform: Translate { id: slide }
 
-        MaterialSymbol {
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: 64
-            height: 64
-            text: "library_music"
-            iconSize: 56
-            fill: 1
-            color: Appearance.colors.primary
+        // --- which one ---------------------------------------------------------
+
+        Image {
+            visible: root.asking
+            width: 68
+            height: 68
+            source: "qrc:/qt/qml/Swift/resources/swift-icon.png"
+            sourceSize: Qt.size(136, 136)
+            smooth: true
         }
-
-        TitleText {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: qsTr("Connect Your Music")
-            font.pixelSize: Appearance.fontSize.display
-            font.weight: Font.Bold
-        }
-
-        StyledText {
+        Column {
+            visible: root.asking
             width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            text: qsTr("Swiftify needs a Client ID from your own Spotify developer app. You only have to set this up once.")
-            color: Appearance.colors.onSurfaceVariant
+            spacing: 8
+
+            TitleText {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: qsTr("Where is your music?")
+                font.pixelSize: Appearance.fontSize.display
+                font.weight: Font.Bold
+            }
+            StyledText {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: qsTr("Pick one to start. You can add the other any time in Settings.")
+                font.pixelSize: Appearance.fontSize.normal
+                color: Appearance.colors.onSurfaceVariant
+            }
         }
+        Column {
+            visible: root.asking
+            width: parent.width
+            topPadding: 8
+            spacing: 12
+
+            Choice {
+                objectName: "setupSpotify"
+                text: "Spotify"
+                symbol: "graphic_eq"
+                shape: "sunny"
+                detail: qsTr("Stream with your Premium account")
+                onClicked: root.choose("spotify")
+            }
+            Choice {
+                objectName: "setupJellyfin"
+                text: "Jellyfin"
+                symbol: "dns"
+                shape: "clover4"
+                detail: qsTr("Play the songs on your own server")
+                onClicked: root.choose("jellyfin")
+            }
+        }
+
+        // --- jellyfin ----------------------------------------------------------
 
         Column {
+            visible: root.service === "jellyfin"
             width: parent.width
-            spacing: 14
+            spacing: 8
+
+            TitleText {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: qsTr("Sign in to Jellyfin")
+                font.pixelSize: Appearance.fontSize.headline
+                font.weight: Font.Bold
+            }
+            StyledText {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: qsTr("Enter your server's address, then your name and password. With Quick Connect you need no password here.")
+                color: Appearance.colors.onSurfaceVariant
+            }
+        }
+        JellyfinLogin {
+            id: jellyfin
+            visible: root.service === "jellyfin"
+            width: parent.width
+        }
+
+        // --- spotify: the library, then playback --------------------------------
+
+        Column {
+            visible: root.service === "spotify"
+            width: parent.width
+            spacing: 8
+
+            TitleText {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: Session.libraryConnected ? qsTr("Now connect playback") : qsTr("Connect your library")
+                font.pixelSize: Appearance.fontSize.headline
+                font.weight: Font.Bold
+            }
+            StyledText {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: Session.libraryConnected
+                      ? qsTr("Your library is here. Spotify asks for a second login so Swift can play the songs. This one needs Premium.")
+                      : qsTr("Spotify only lets Swift in through an app of your own. It is free, and you set it up once.")
+                color: Appearance.colors.onSurfaceVariant
+            }
+        }
+        Column {
+            visible: root.service === "spotify" && !Session.libraryConnected
+            width: parent.width
+            spacing: 18
 
             Step {
                 number: 1
                 title: qsTr("Create a Spotify app")
-                detail: qsTr("Open the Spotify Developer Dashboard, choose Create app, and select Web API if Spotify asks.")
-            }
+                detail: qsTr("Choose Create app, and select Web API if Spotify asks.")
 
-            TextButton {
-                x: 38
-                variant: TextButton.Text
-                symbol: "open_in_new"
-                text: qsTr("Open Spotify Developer Dashboard")
-                onClicked: App.openUrl("https://developer.spotify.com/dashboard")
-            }
-
-            Step {
-                number: 2
-                title: qsTr("Add Swiftify's redirect URI")
-                detail: qsTr("In the app settings, add this exact address under Redirect URIs, then save:")
-            }
-
-            Rectangle {
-                x: 38
-                width: redirect.implicitWidth + 24
-                height: redirect.implicitHeight + 16
-                radius: Appearance.rounding.verySmall
-                color: Appearance.colors.surfaceContainerHigh
-
-                TextEdit {
-                    id: redirect
-                    anchors.centerIn: parent
-                    text: Session.redirectUri
-                    readOnly: true
-                    selectByMouse: true
-                    font.family: Appearance.monoFontFamily
-                    font.pixelSize: Appearance.fontSize.smallie
-                    color: Appearance.colors.onSurface
-                    selectionColor: Appearance.colors.primary
-                    selectedTextColor: Appearance.colors.onPrimary
+                TextButton {
+                    variant: TextButton.Tonal
+                    symbol: "open_in_new"
+                    text: qsTr("Open Spotify Dashboard")
+                    onClicked: App.openUrl("https://developer.spotify.com/dashboard")
                 }
             }
+            Step {
+                number: 2
+                title: qsTr("Add Swift's address")
+                detail: qsTr("Paste it under Redirect URIs in the app's settings, then save.")
 
+                StyledText {
+                    width: parent.width
+                    wrapMode: Text.WrapAnywhere
+                    text: Session.redirectUri
+                    font.family: Appearance.monoFontFamily
+                    font.pixelSize: Appearance.fontSize.smallie
+                }
+                TextButton {
+                    variant: TextButton.Tonal
+                    symbol: "content_copy"
+                    text: qsTr("Copy Address")
+                    onClicked: {
+                        App.copyToClipboard(Session.redirectUri)
+                        UiState.toastRequested(qsTr("Address copied"))
+                    }
+                }
+            }
             Step {
                 number: 3
                 title: qsTr("Paste your Client ID")
-                detail: qsTr("Copy the Client ID from the app settings. You do not need the Client Secret.")
+                detail: qsTr("It is in the app's settings. You do not need the Client Secret.")
+
+                OutlinedTextField {
+                    id: clientId
+                    width: parent.width
+                    placeholder: qsTr("Spotify Client ID")
+                    text: Session.libraryClientId
+                    onTextEdited: Session.libraryClientId = text
+                    onAccepted: Session.beginLibraryLogin()
+                }
             }
         }
-
-        OutlinedTextField {
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(460, parent.width)
-            placeholder: qsTr("Spotify Client ID")
-            text: Session.libraryClientId
-            onTextEdited: Session.libraryClientId = text
-            onAccepted: Session.beginLibraryLogin()
-        }
-
-        // the screen stays until both are connected (UiState.needsSetup):
-        // each button says when its half is done, and the next one leads
-        Row {
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 12
-
-            TextButton {
-                variant: Session.libraryConnected ? TextButton.Tonal : TextButton.Filled
-                symbol: Session.libraryConnected ? "check" : ""
-                text: Session.libraryConnected ? qsTr("Library Connected") : qsTr("Connect Library")
-                enabled: !Session.libraryConnected && Session.libraryClientId.trim().length > 0
-                onClicked: Session.beginLibraryLogin()
-            }
-            TextButton {
-                variant: Session.libraryConnected && !Session.connected ? TextButton.Filled : TextButton.Tonal
-                symbol: Session.connected ? "check" : ""
-                text: Session.connected ? qsTr("Playback Connected") : qsTr("Connect Playback")
-                enabled: !Session.connected
-                onClicked: Session.beginPlaybackLogin()
-            }
-        }
-
-        StyledText {
-            anchors.horizontalCenter: parent.horizontalCenter
+        TextButton {
+            visible: root.service === "spotify"
             width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            text: Session.libraryConnected && !Session.connected
-                  ? qsTr("Your library is connected. Now connect playback so Swiftify can play music.")
-                  : Session.connected && !Session.libraryConnected
-                    ? qsTr("Playback is connected. Now connect your library to see your music.")
-                    : qsTr("Connect Library first, then Connect Playback so Swiftify can play music.")
-            font.pixelSize: Appearance.fontSize.smaller
-            color: Session.libraryConnected !== Session.connected ? Appearance.colors.primary
-                                                                  : Appearance.colors.onSurfaceVariant
+            implicitHeight: 52
+            text: Session.libraryConnected ? qsTr("Connect Playback") : qsTr("Connect Library")
+            busy: Session.loginInProgress
+            enabled: !Session.loginInProgress && (Session.libraryConnected ? !Session.connected : Session.libraryClientId.trim().length > 0)
+            onClicked: Session.libraryConnected ? Session.beginPlaybackLogin() : Session.beginLibraryLogin()
         }
     }
 }

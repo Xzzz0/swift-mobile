@@ -5,7 +5,7 @@
 
 #include <algorithm>
 
-using namespace swiftify;
+using namespace swift;
 
 class PaletteTest : public QObject {
     Q_OBJECT

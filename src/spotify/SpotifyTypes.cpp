@@ -4,7 +4,7 @@
 
 #include <atomic>
 
-namespace swiftify {
+namespace swift {
 
 namespace {
 
@@ -110,4 +110,4 @@ Song Song::fromJson(const QJsonObject &object)
     return song;
 }
 
-} // namespace swiftify
+} // namespace swift

@@ -1,4 +1,5 @@
 #include "artwork/CoverMaker.h"
+#include "app/Paths.h"
 
 #include "artwork/PlaylistCovers.h"
 #include "spotify/WebApi.h"
@@ -9,7 +10,7 @@
 
 #include <algorithm>
 
-namespace swiftify {
+namespace swift {
 
 PlaylistCoverItem::PlaylistCoverItem(QQuickItem *parent)
     : QQuickPaintedItem(parent)
@@ -94,7 +95,7 @@ void CoverMaker::setPhoto(const QUrl &photo)
         return;
     }
     m_photo = photo;
-    m_image = photo.isLocalFile() ? covers::loadPhoto(photo.toLocalFile()) : QImage();
+    m_image = photo.isEmpty() ? QImage() : covers::loadPhoto(paths::pickedFile(photo));
     emit photoChanged();
 }
 
@@ -130,4 +131,4 @@ QUrl CoverMaker::preview(const QByteArray &jpeg)
     return jpeg.isEmpty() ? QUrl() : QUrl(QStringLiteral("data:image/jpeg;base64,") + QString::fromLatin1(jpeg.toBase64()));
 }
 
-} // namespace swiftify
+} // namespace swift

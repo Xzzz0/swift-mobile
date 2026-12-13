@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import Swiftify
+import Swift
 
 // a setting that is on or off: the whole row toggles it (end4's ConfigSwitch).
 RippleButton {
@@ -11,7 +11,9 @@ RippleButton {
     signal toggledTo(bool checked)
 
     width: parent ? parent.width : 0
-    implicitHeight: 52
+    // a phone lets a long name run onto a second line, where a desktop has
+    // the room
+    implicitHeight: App.mobile ? Math.max(56, label.implicitHeight + 20) : 52
     leftPadding: 12
     rightPadding: 12
     buttonRadius: Appearance.rounding.small
@@ -19,12 +21,15 @@ RippleButton {
 
     contentItem: Item {
         StyledText {
+            id: label
             anchors.left: parent.left
             anchors.right: toggle.left
             anchors.rightMargin: 12
             anchors.verticalCenter: parent.verticalCenter
             text: root.text
             elide: Text.ElideRight
+            wrapMode: App.mobile ? Text.Wrap : Text.NoWrap
+            maximumLineCount: App.mobile ? 2 : 1
         }
         StyledSwitch {
             id: toggle
