@@ -670,13 +670,13 @@ ApplicationWindow {
     function shapeMotion(milliseconds: int): int {
         return immersiveFades ? 0 : Appearance.motion(milliseconds)
     }
-    /// the shape has opened: the player shows, or, fading, fades in once it
-    /// is built (the loader starts it otherwise), so it never fades in empty
+    /// the shape has opened: the player shows, or, with reduced motion,
+    /// fades in
     function finishOpening() {
-        if (!immersiveFades) {
-            immersiveReveal = 1
-        } else if (immersive.status === Loader.Ready) {
+        if (immersiveFades) {
             fadeInMotion.restart()
+        } else {
+            immersiveReveal = 1
         }
     }
     /// where the turn starts from as it opens, so a reopening mid-close
@@ -700,10 +700,14 @@ ApplicationWindow {
             closeMotion.stop()
             window.revealSpinStart = window.revealSpin % (2 * Math.PI)
             window.revealSpin = window.revealSpinStart
-            if (UiState.immersiveOpen) {
+            if (!UiState.immersiveOpen) {
+                closeMotion.start()
+            } else if (immersive.status === Loader.Ready) {
                 openMotion.start()
             } else {
-                closeMotion.start()
+                // builds the player, which starts it: on a slow phone the
+                // shape had otherwise half opened with nothing in it yet
+                window.immersiveReveal = 0.01
             }
         }
     }
@@ -813,15 +817,15 @@ ApplicationWindow {
         anchors.fill: parent
         visible: window.onScreen && window.immersiveReveal > 0
         active: window.immersiveReveal > 0
-        // built a little at a time between frames while the shape grows,
-        // rather than all at once in the frame the click lands: that held
-        // up the window for most of a tenth of a second
+        // built a little at a time between frames, rather than all at once
+        // in the frame the click lands: that held up the window for most of
+        // a tenth of a second
         asynchronous: true
         focus: UiState.immersiveOpen
         opacity: window.immersiveFade
         onLoaded: {
-            if (window.immersiveFades && UiState.immersiveOpen && !openMotion.running && window.immersiveReveal < 1) {
-                fadeInMotion.restart()
+            if (UiState.immersiveOpen) {
+                openMotion.restart()
             }
         }
 
@@ -847,6 +851,7 @@ ApplicationWindow {
         sourceComponent: ImmersivePlayer {
             windowControlsTopInset: App.mobile ? UiState.safeTop : window.inAppWindowControls ? appWindowControls.y + appWindowControls.height : 0
             focus: true
+            moving: window.immersiveReveal < 1
             onCloseRequested: UiState.immersiveOpen = false
         }
     }

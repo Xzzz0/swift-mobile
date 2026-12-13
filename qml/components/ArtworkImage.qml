@@ -19,6 +19,9 @@ Item {
     /// a cover that arrives fades in over the placeholder; without, it is
     /// simply there, as a cover already decoded should be
     property bool fades: true
+    /// a cover on its way leaves its place empty rather than show the sleeve
+    /// for the moment it takes to decode
+    property bool hidesPlaceholder: false
     /// with `crossfade`, a new cover sweeps in from the side over this long,
     /// counted from when its source changed
     property int revealDuration: 0
@@ -163,6 +166,7 @@ Item {
             borderWidth: root.borderWidth
             borderColor: root.borderColor
             visible: (!root.ready || frontLayer.opacity < 1) && !backLayer.visible
+                     && !(root.hidesPlaceholder && (front.status === Image.Loading || root.ready))
         }
 
         // the cover last shown, at the size it was shown: what stands in

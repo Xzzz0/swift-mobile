@@ -37,6 +37,9 @@ void main()
     float theta = atan(p.y, p.x) - spin;
     const float nudge = 0.002;
     float slope = (edgeAt(theta + nudge) - edgeAt(theta - nudge)) / (2.0 * nudge);
-    float d = (r - edgeAt(theta)) / sqrt(1.0 + pow(slope / max(r, 1.0), 2.0));
+    // not pow(): it is undefined for the negative half of the slopes, and
+    // some phones' drivers leave those parts of the shape out
+    float lean = slope / max(r, 1.0);
+    float d = (r - edgeAt(theta)) / sqrt(1.0 + lean * lean);
     fragColor = texture(source, qt_TexCoord0) * (clamp(0.5 - d, 0.0, 1.0) * qt_Opacity);
 }

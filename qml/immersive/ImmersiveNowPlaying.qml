@@ -10,6 +10,9 @@ import Swift
 Item {
     id: root
 
+    /// the player is opening or closing around it
+    property bool moving: false
+
     required property ImmersiveLayout layout
     property real metadataWidth: 300
     /// the panel is coming or going, so sizes ease rather than jump
@@ -168,6 +171,7 @@ Item {
                 squiggleColor: PlayerStyle.primary
                 source: Player.currentSong.artworkUrl
                 crossfade: true
+                hidesPlaceholder: root.moving
                 revealDuration: Player.crossfadeMs
             }
 

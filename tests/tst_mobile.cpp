@@ -29,7 +29,8 @@ class MobileTest : public QObject {
     static void tap(QQuickItem *item)
     {
         QVERIFY(item);
-        QVERIFY(item->isVisible() && item->isEnabled());
+        // what fades in is there a frame after it was told to
+        QTRY_VERIFY(item->isVisible() && item->isEnabled());
         QVERIFY(QMetaObject::invokeMethod(item, "clicked"));
         Rig::settle();
     }
@@ -173,6 +174,26 @@ private slots:
         QVERIFY(!rig.render().isNull());
         tap(named(card.get(), QStringLiteral("updateLater")));
         QVERIFY(!card->property("open").toBool());
+    }
+
+    /// an open panel covers the cover on a phone, which must not flash up
+    /// before it as the player opens
+    void thePlayerOpensOnItsPanelAlone()
+    {
+        Rig rig;
+        rig.playSomething();
+        rig.settings.setImmersivePlayerPanel(QStringLiteral("sleep"));
+        QQmlComponent component(&rig.engine);
+        component.setData("import QtQuick\nimport Swift\nItem { width: 384; height: 832\n"
+                          "    ImmersivePlayer { anchors.fill: parent } }", QUrl());
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *item = qobject_cast<QQuickItem *>(object.get());
+        item->setParentItem(rig.window->contentItem());
+        auto *cover = named(item, QStringLiteral("immersiveNowPlaying"));
+        QVERIFY(cover);
+        QVERIFY(!cover->isVisible());
+        QVERIFY(named(item, QStringLiteral("immersivePanel"))->isVisible());
     }
 
     /// the visualizer draws behind the controls: the cover and everything

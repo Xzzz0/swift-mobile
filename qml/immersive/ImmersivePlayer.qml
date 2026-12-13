@@ -14,13 +14,17 @@ FocusScope {
 
     property MaterialScheme scheme: PlayerStyle.darkScheme
     property real windowControlsTopInset: 0
+    /// it is opening or closing: the backdrop holds still, which leaves a
+    /// phone's gpu the shape alone to draw
+    property bool moving: false
 
     readonly property bool lyricsAvailable: Player.loadingLyrics || (Player.hasLyrics && Player.lyrics.count > 0)
     /// the switch's segments, in order; "" is the artwork alone
     readonly property list<string> panels: ["", "lyrics", "queue", "jam", "sleep", "audio", "pitch"]
 
-    /// what the layout makes room for beside the artwork
-    property string panel
+    /// what the layout makes room for beside the artwork. a phone has no
+    /// room for both, so there the cover must not show before an open panel
+    property string panel: App.mobile ? resolvedPanel(Settings.immersivePlayerPanel) : ""
     /// what the panel area shows: the panel, or the one still sliding away
     property string shownPanel
     property real panelOpacity: 1
@@ -223,7 +227,7 @@ FocusScope {
     LiquidBackdrop {
         id: backdrop
         anchors.fill: parent
-        shown: root.visible
+        shown: root.visible && !root.moving
     }
 
     // a click anywhere empty takes the keys back from whatever had them
@@ -335,6 +339,7 @@ FocusScope {
             objectName: "immersiveNowPlaying"
             Reveal.shown: Player.hasSong && !root.panelOnly
             layout: immersiveLayout
+            moving: root.moving
             metadataWidth: Math.min(root.metadataWidth, root.nowPlayingWidth)
             animateLayout: root.layoutMoving
             scheme: root.scheme
