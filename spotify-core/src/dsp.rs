@@ -527,9 +527,9 @@ fn soft_clip(sample: f32) -> f32 {
 const SINC_ZEROS: usize = 16;
 /// table entries per zero crossing; the kernel is read between them linearly.
 const SINC_RESOLUTION: usize = 512;
-/// the furthest the resampler is ever asked to read ahead: an octave up on top
-/// of double speed with the pitch following it.
-const MAX_RATIO: f64 = 4.0;
+/// the furthest the resampler is ever asked to read ahead: a file at 384 khz
+/// on a device at 44.1.
+const MAX_RATIO: f64 = 9.0;
 /// frames of history and lookahead the widest kernel needs.
 const SINC_REACH: usize = (SINC_ZEROS as f64 * MAX_RATIO) as usize + 2;
 
@@ -572,7 +572,7 @@ fn sinc_table() -> Vec<f32> {
 /// past nyquist is filtered out rather than heard as a metallic hiss, and
 /// reading slower interpolates without the dull, grainy edges a straight line
 /// between samples leaves.
-struct Resampler {
+pub(crate) struct Resampler {
     table: Vec<f32>,
     /// interleaved, with SINC_REACH frames of history kept before position.
     input: Vec<f32>,
@@ -582,7 +582,11 @@ struct Resampler {
 }
 
 impl Resampler {
-    fn new() -> Self {
+    /// input frames it waits for past the one it is working on, when it
+    /// reads no faster than real time
+    pub(crate) const LOOKAHEAD: usize = SINC_ZEROS + 1;
+
+    pub(crate) fn new() -> Self {
         Self {
             table: sinc_table(),
             input: Vec::new(),
@@ -617,7 +621,7 @@ impl Resampler {
         self.primed = true;
     }
 
-    fn process(&mut self, input: &[f32], ratio: f64) -> Vec<f32> {
+    pub(crate) fn process(&mut self, input: &[f32], ratio: f64) -> Vec<f32> {
         if input.len() < CHANNELS {
             return Vec::new();
         }

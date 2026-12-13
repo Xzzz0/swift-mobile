@@ -21,7 +21,7 @@ use rodio::cpal::{self, traits::StreamTrait};
 use rustfft::{Fft, FftPlanner, num_complex::Complex};
 
 use crate::{
-    dsp::{DspProcessor, SharedDsp},
+    dsp::{DspProcessor, Resampler, SharedDsp},
     output::open_stereo_stream,
 };
 
@@ -375,80 +375,35 @@ impl PlayedChunk {
 }
 
 /// librespot's 44.1 khz packets brought to the device's rate as they are
-/// written, by linear interpolation that carries on from one packet into the
-/// next. rodio converts each packet on its own otherwise, starting afresh at
-/// its first frame and running past its last: about two frames too many a
-/// packet at 48 khz, so music played 0.4% slow, with a small jump in the wave
-/// at every packet's edge, some forty times a second.
+/// written, carrying on from one packet into the next. rodio converts each
+/// packet on its own otherwise, starting afresh at its first frame and running
+/// past its last: about two frames too many a packet at 48 khz, so music
+/// played 0.4% slow, with a small jump in the wave at every packet's edge,
+/// some forty times a second. a straight line between samples is not enough
+/// either: at 48 khz, which phones play at, it put a ghost of everything high
+/// 17 db under it, a metallic shimmer over the music.
 struct RateConverter {
     to: u32,
-    /// input frames an output frame steps over
-    step: f64,
-    /// where the next output frame falls, in input frames from the start of
-    /// the next packet; from -1, between the last packet's final frame and
-    /// the next one's first
-    position: f64,
-    previous: [f32; NUM_CHANNELS as usize],
-    primed: bool,
+    resampler: Resampler,
 }
 
 impl RateConverter {
-    const CHANNELS: usize = NUM_CHANNELS as usize;
-
     fn new(to: u32) -> Self {
         Self {
             to,
-            step: f64::from(SAMPLE_RATE) / f64::from(to),
-            position: 0.0,
-            previous: [0.0; NUM_CHANNELS as usize],
-            primed: false,
+            resampler: Resampler::new(),
         }
     }
 
     /// starts afresh, as after a seek or a new track
     fn reset(&mut self) {
-        self.position = 0.0;
-        self.primed = false;
+        self.resampler = Resampler::new();
     }
 
     /// interleaved frames in, interleaved frames out
     fn convert(&mut self, input: &[f32]) -> Vec<f32> {
-        let frames = input.len() / Self::CHANNELS;
-        if frames == 0 {
-            return Vec::new();
-        }
-        if !self.primed {
-            self.previous.copy_from_slice(&input[..Self::CHANNELS]);
-            self.position = 0.0;
-            self.primed = true;
-        }
-        let frame = |index: isize, channel: usize| -> f32 {
-            if index < 0 {
-                self.previous[channel]
-            } else {
-                input[index as usize * Self::CHANNELS + channel]
-            }
-        };
-        let mut output =
-            Vec::with_capacity(((frames as f64 / self.step) as usize + 2) * Self::CHANNELS);
-        // each output frame lies between two input frames it can see: the
-        // last of the packet before stands in for the frame before this one's
-        // first
-        while self.position < (frames - 1) as f64 {
-            let base = self.position.floor();
-            let index = base as isize;
-            let fraction = (self.position - base) as f32;
-            for channel in 0..Self::CHANNELS {
-                let from = frame(index, channel);
-                let to = frame(index + 1, channel);
-                output.push(from + (to - from) * fraction);
-            }
-            self.position += self.step;
-        }
-        self.position -= frames as f64;
-        self.previous
-            .copy_from_slice(&input[(frames - 1) * Self::CHANNELS..frames * Self::CHANNELS]);
-        output
+        self.resampler
+            .process(input, f64::from(SAMPLE_RATE) / f64::from(self.to))
     }
 }
 
@@ -1778,10 +1733,9 @@ mod tests {
         }
         let played_frames = played.len() / 2;
         let expected_frames = decoded_frames as f64 * 48_000.0 / f64::from(SAMPLE_RATE);
-        assert!(
-            (played_frames as f64 - expected_frames).abs() <= 2.0,
-            "{played_frames} frames for {expected_frames:.1}"
-        );
+        // short of them by what it looks ahead
+        let held = expected_frames - played_frames as f64;
+        assert!((0.0..=20.0).contains(&held), "{played_frames} frames for {expected_frames:.1}");
         let (frames, _) = played.as_chunks::<2>();
         let worst = frames
             .iter()
@@ -1791,10 +1745,48 @@ mod tests {
                 (pair[0] - expected).abs().max((pair[1] + expected).abs())
             })
             .fold(0.0_f32, f32::max);
-        // linear interpolation of a 1 khz tone at 44.1 khz is off by at most
-        // a quarter of a percent; a step at a packet's edge is far more, and
-        // rodio's own conversion of the same packets drifts a whole wave away
-        assert!(worst < 0.005, "off by up to {worst}");
+        // a step at a packet's edge is far more, and rodio's own conversion of
+        // the same packets drifts a whole wave away. the first frames lean on
+        // ones that never were
+        assert!(worst < 0.02, "off by up to {worst}");
+    }
+
+    /// a high tone comes out alone: a straight line between samples gave it
+    /// a ghost at 48 khz less its frequency's mirror, 17 db under it
+    #[test]
+    fn rate_conversion_adds_no_ghosts() {
+        let sample = |frequency: f64, rate: f64, frame: usize| {
+            (std::f64::consts::TAU * frequency * frame as f64 / rate).sin()
+        };
+        let input: Vec<f32> = (0..44_100)
+            .flat_map(|frame| [sample(12_000.0, 44_100.0, frame) as f32 * 0.5; 2])
+            .collect();
+        let played = RateConverter::new(48_000).convert(&input);
+        // what is left once the tone itself is taken out
+        let middle: Vec<f64> = played.as_chunks::<2>().0[1_000..41_000]
+            .iter()
+            .map(|frame| f64::from(frame[0]))
+            .collect();
+        let (mut sine, mut cosine) = (0.0, 0.0);
+        for (frame, value) in middle.iter().enumerate() {
+            sine += value * sample(12_000.0, 48_000.0, frame);
+            cosine += value * sample(12_000.0, 48_000.0, frame + 1);
+        }
+        // at a quarter of the rate, the next frame is a quarter turn on
+        let scale = 2.0 / middle.len() as f64;
+        let rest: f64 = middle
+            .iter()
+            .enumerate()
+            .map(|(frame, value)| {
+                let tone = scale
+                    * (sine * sample(12_000.0, 48_000.0, frame)
+                        + cosine * sample(12_000.0, 48_000.0, frame + 1));
+                (value - tone).powi(2)
+            })
+            .sum();
+        let all: f64 = middle.iter().map(|value| value * value).sum();
+        let ghosts = 10.0 * (rest / all).log10();
+        assert!(ghosts < -60.0, "{ghosts:.1} db");
     }
 
     /// a new track starts afresh: nothing of the last one is interpolated

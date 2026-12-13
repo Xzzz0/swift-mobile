@@ -15,6 +15,7 @@ use std::{
     thread,
 };
 
+use crate::dsp::Resampler;
 use rodio::{
     Source,
     cpal::{
@@ -308,7 +309,7 @@ impl LocalOutput {
 }
 
 /// a source brought to the device: its channels to two, its rate to the
-/// device's, by linear interpolation
+/// device's
 struct LocalStream {
     source: Box<dyn BlockSource>,
     /// what was read from the source and not yet played, `buffered` of it
@@ -320,11 +321,15 @@ struct LocalStream {
     channels: usize,
     /// source frames a device frame steps over
     step: f64,
-    /// how far from `previous` toward `upcoming` the next frame falls
-    position: f64,
-    previous: [f32; 2],
-    upcoming: Option<[f32; 2]>,
-    primed: bool,
+    resampler: Resampler,
+    /// stereo at the device's rate, played up to `at`
+    converted: Vec<f32>,
+    at: usize,
+    /// source frames read, and device frames made of them
+    frames_in: u64,
+    frames_out: u64,
+    /// the source's last frames are in `converted`
+    finished: bool,
     ended: bool,
 }
 
@@ -341,10 +346,12 @@ impl LocalStream {
             drained: false,
             channels,
             step: f64::from(from) / f64::from(to),
-            position: 0.0,
-            previous: [0.0; 2],
-            upcoming: None,
-            primed: false,
+            resampler: Resampler::new(),
+            converted: Vec::new(),
+            at: 0,
+            frames_in: 0,
+            frames_out: 0,
+            finished: false,
             ended: false,
         }
     }
@@ -392,41 +399,42 @@ impl LocalStream {
             self.ended = frame.is_none();
             return frame;
         }
-        if !self.primed {
-            self.primed = true;
-            let Some(first) = self.read() else {
+        while self.at == self.converted.len() {
+            if self.finished {
                 self.ended = true;
                 return None;
-            };
-            self.previous = first;
-            self.upcoming = self.read();
+            }
+            self.convert();
         }
-        let frame = match self.upcoming {
-            Some(upcoming) => {
-                let fraction = self.position as f32;
-                [
-                    self.previous[0] + (upcoming[0] - self.previous[0]) * fraction,
-                    self.previous[1] + (upcoming[1] - self.previous[1]) * fraction,
-                ]
-            }
-            // the source's last frame, once
-            None if self.position == 0.0 => self.previous,
-            None => {
-                self.ended = true;
-                return None;
-            }
-        };
-        self.position += self.step;
-        while self.position >= 1.0 {
-            let Some(upcoming) = self.upcoming else {
-                self.ended = true;
+        let frame = [self.converted[self.at], self.converted[self.at + 1]];
+        self.at += 2;
+        Some(frame)
+    }
+
+    /// the next block of the source, at the device's rate
+    fn convert(&mut self) {
+        let mut block = Vec::with_capacity(Self::BLOCK);
+        while block.len() < Self::BLOCK {
+            let Some(frame) = self.read() else {
+                self.finished = true;
                 break;
             };
-            self.previous = upcoming;
-            self.upcoming = self.read();
-            self.position -= 1.0;
+            block.extend(frame);
         }
-        Some(frame)
+        self.frames_in += (block.len() / 2) as u64;
+        if self.finished {
+            // silence to bring out what the resampler waits with
+            let reach = Resampler::LOOKAHEAD as f64 * self.step.max(1.0);
+            block.resize(block.len() + (reach.ceil() as usize + 2) * 2, 0.0);
+        }
+        self.converted = self.resampler.process(&block, self.step);
+        self.at = 0;
+        if self.finished {
+            let all = (self.frames_in as f64 / self.step).ceil() as u64;
+            self.converted
+                .truncate(all.saturating_sub(self.frames_out) as usize * 2);
+        }
+        self.frames_out += (self.converted.len() / 2) as u64;
     }
 
     /// stereo at the device's rate, as it comes: copied a run at a time
@@ -504,26 +512,27 @@ mod tests {
     }
 
     #[test]
-    fn a_ramp_stays_a_ramp_at_another_rate() {
-        // a ramp in frames, 44.1 khz to 48: every frame played lies on it,
-        // and they run from its first frame to its last, as many as the
-        // ratio says
-        let frames = 4_410;
-        let samples: Vec<f32> = (0..frames)
-            .flat_map(|index| [index as f32, -(index as f32)])
-            .collect();
-        let played = drain(&mut stream(samples, 2, 44_100, 48_000));
-        let count = played.len() / 2;
-        assert!((count as i64 - 4_800).abs() <= 1, "{count} frames");
-        let step = 44_100.0 / 48_000.0;
-        for (index, frame) in played.as_chunks::<2>().0.iter().enumerate() {
-            let expected = index as f32 * step;
-            assert!(
-                (frame[0] - expected).abs() < 1e-2,
-                "frame {index}: {} for {expected}",
-                frame[0]
-            );
-            assert!((frame[1] + expected).abs() < 1e-2);
+    fn a_tone_stays_a_tone_at_another_rate() {
+        // at rates a phone meets: every frame lies on the same wave, and
+        // there are as many as the ratio says
+        for (from, to) in [(44_100_u32, 48_000_u32), (96_000, 48_000), (192_000, 44_100), (22_050, 48_000)] {
+            let tone = |rate: u32, frame: usize| {
+                (std::f64::consts::TAU * 1_000.0 * frame as f64 / f64::from(rate)).sin() as f32
+            };
+            let samples: Vec<f32> = (0..from as usize / 2)
+                .flat_map(|frame| [tone(from, frame), -tone(from, frame)])
+                .collect();
+            let played = drain(&mut stream(samples, 2, from, to));
+            let count = played.len() / 2;
+            assert!((count as i64 - i64::from(to / 2)).abs() <= 1, "{from} to {to}: {count} frames");
+            for (index, frame) in played.as_chunks::<2>().0.iter().enumerate().take(count - 200).skip(200) {
+                let expected = tone(to, index);
+                assert!(
+                    (frame[0] - expected).abs() < 2e-3 && (frame[1] + expected).abs() < 2e-3,
+                    "{from} to {to}, frame {index}: {} for {expected}",
+                    frame[0]
+                );
+            }
         }
     }
 
