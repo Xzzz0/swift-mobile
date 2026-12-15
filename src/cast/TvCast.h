@@ -50,7 +50,8 @@ class TvCast : public QObject {
 public:
     enum State { Off, Connecting, AskingTelevision, Opening, Streaming };
     Q_ENUM(State)
-    enum Problem { NoProblem, Unreachable, Refused, NotOpened, NoNetwork };
+    /// Untrusted: the television's certificate is not the one met before
+    enum Problem { NoProblem, Unreachable, Refused, NotOpened, NoNetwork, Untrusted };
     Q_ENUM(Problem)
 
     static constexpr quint16 kPagePort = 47801;
@@ -76,6 +77,9 @@ public:
     Q_INVOKABLE void start(const QString &address);
     /// back to the phone
     Q_INVOKABLE void stop();
+    /// after Untrusted: forgets what swift knew of that television (a reset
+    /// one has a new certificate) and connects again
+    Q_INVOKABLE void trustAgain();
     /// what plays: {title, artists, album, art, durationMs, colors: {base,
     /// primary}, lyrics: [{t, text}], synced}
     Q_INVOKABLE void publishSong(const QVariantMap &song);
@@ -118,6 +122,11 @@ private:
     QString m_address;
     QString m_televisionName;
     QString m_mac;
+    /// the page's own path: only who was told the address gets the sound
+    QString m_secret;
+    /// the remote channel's certificate, kept once the television lets swift in
+    QString m_certificate;
+    bool m_untrusted = false;
     bool m_wasAsleep = false;
     QNetworkAccessManager m_network;
     QWebSocket m_remote;

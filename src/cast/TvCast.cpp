@@ -11,6 +11,9 @@
 #include <QLoggingCategory>
 #include <QNetworkInterface>
 #include <QNetworkReply>
+#include <QRandomGenerator>
+#include <QSslCertificate>
+#include <QSslConfiguration>
 #include <QSslError>
 #include <QTcpSocket>
 #include <QUrlQuery>
@@ -125,12 +128,24 @@ TvCast::TvCast(QObject *parent)
         m_askTimer.stop();
         // refused before it ever let swift in
         if (m_state == Connecting || m_state == AskingTelevision) {
-            enter(Off, wasOpen ? Refused : Unreachable);
+            enter(Off, m_untrusted ? Untrusted : wasOpen ? Refused : Unreachable);
         }
     });
     connect(&m_remote, &QWebSocket::textMessageReceived, this, &TvCast::remoteMessage);
     connect(&m_remote, &QWebSocket::sslErrors, this, [this](const QList<QSslError> &) {
-        // a television's certificate is its own, signed by samsung for itself
+        // samsung signs each television's certificate for itself, so no
+        // authority vouches for it. as ssh does, the one met first is kept,
+        // and a different one is refused
+        const QString seen = QString::fromLatin1(
+            m_remote.sslConfiguration().peerCertificate().digest(QCryptographicHash::Sha256).toHex());
+        Settings *settings = Settings::instance();
+        const QString kept = settings ? settings->value(QStringLiteral("tvCertificates/") + m_address).toString() : QString();
+        if (seen.isEmpty() || (!kept.isEmpty() && kept != seen)) {
+            qCWarning(lcCast) << "the television at" << m_address << "shows another certificate than before";
+            m_untrusted = true;
+            return;
+        }
+        m_certificate = seen;
         m_remote.ignoreSslErrors();
     });
 
@@ -203,7 +218,8 @@ QString TvCast::pageUrl() const
         return {};
     }
     const QHostAddress own = ownAddressFacing(QHostAddress(m_address));
-    return own.isNull() ? QString() : QStringLiteral("http://%1:%2/").arg(own.toString()).arg(m_http.serverPort());
+    return own.isNull() ? QString()
+                        : QStringLiteral("http://%1:%2/%3/").arg(own.toString()).arg(m_http.serverPort()).arg(m_secret);
 }
 
 QHostAddress TvCast::ownAddressFacing(const QHostAddress &television) const
@@ -307,6 +323,12 @@ void TvCast::start(const QString &address)
         stop();
     }
     m_address = host.toString();
+    m_untrusted = false;
+    m_certificate.clear();
+    // short enough to type with a television's remote, should it not open
+    // the page itself; one session on a home network does not need more
+    m_secret = QString::fromLatin1(QByteArray::number(QRandomGenerator::system()->bounded(Q_UINT64_C(36) * 36 * 36 * 36 * 36 * 36 * 36 * 36), 36)
+                                       .rightJustified(8, '0'));
     m_televisionName = m_address;
     m_wasAsleep = false;
     if (!listen()) {
@@ -392,6 +414,11 @@ void TvCast::remoteMessage(const QString &message)
                 settings->setValue(QStringLiteral("tvTokens/") + m_address, token);
             }
         }
+        if (!m_certificate.isEmpty()) {
+            if (Settings *settings = Settings::instance()) {
+                settings->setValue(QStringLiteral("tvCertificates/") + m_address, m_certificate);
+            }
+        }
         if (m_wasAsleep) {
             // asleep, the power key wakes it; awake, it would put it to sleep
             const QJsonObject key {{"method", "ms.remote.control"},
@@ -454,6 +481,16 @@ void TvCast::openPage()
     }
 }
 
+void TvCast::trustAgain()
+{
+    const QString address = m_address;
+    if (Settings *settings = Settings::instance()) {
+        settings->setValue(QStringLiteral("tvCertificates/") + address, QString());
+        settings->setValue(QStringLiteral("tvTokens/") + address, QString());
+    }
+    start(address);
+}
+
 void TvCast::stop()
 {
     m_askTimer.stop();
@@ -501,7 +538,11 @@ void TvCast::serve(QTcpSocket *socket)
             return;
         }
         const QList<QByteArray> request = head.left(head.indexOf("\r\n")).split(' ');
-        const QByteArray path = request.value(1).split('?').value(0);
+        // anything else on the wi-fi is shown nothing: only the address the
+        // television was given leads in
+        const QByteArray prefix = '/' + m_secret.toLatin1() + '/';
+        const QByteArray full = request.value(1).split('?').value(0);
+        const QByteArray path = !m_secret.isEmpty() && full.startsWith(prefix) ? '/' + full.mid(prefix.size()) : QByteArray();
         if (head.toLower().contains("upgrade: websocket") && path == "/ws") {
             // the websocket server reads the handshake itself
             socket->disconnect(this);
@@ -635,7 +676,8 @@ void TvCast::publishSong(const QVariantMap &song)
     const QUrl art(object.value(QLatin1StringView("art")).toString());
     m_artFile = art.isLocalFile() ? art.toLocalFile() : QString();
     if (!m_artFile.isEmpty()) {
-        object.insert(QStringLiteral("art"), QStringLiteral("/art?%1").arg(++m_artCount));
+        // beside the page, under its own path
+        object.insert(QStringLiteral("art"), QStringLiteral("art?%1").arg(++m_artCount));
     } else if (art.scheme() != QLatin1StringView("http") && art.scheme() != QLatin1StringView("https")) {
         object.insert(QStringLiteral("art"), QString());
     }

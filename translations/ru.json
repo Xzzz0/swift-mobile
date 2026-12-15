@@ -664,5 +664,7 @@
   "Looking for TVs…": "Ищем телевизоры…",
   "Search Again": "Искать снова",
   "TV's IP address": "IP-адрес телевизора",
-  "Play on This Phone": "Играть на этом телефоне"
+  "Play on This Phone": "Играть на этом телефоне",
+  "This TV identifies itself differently than last time, so Swift did not connect. If the TV was reset, trust it again.": "Этот телевизор представился иначе, чем в прошлый раз, поэтому Swift не подключился. Если телевизор сбрасывали, доверьтесь ему снова.",
+  "Trust This TV Again": "Снова доверять этому телевизору"
 }

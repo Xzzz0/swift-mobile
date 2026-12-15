@@ -211,6 +211,19 @@ private slots:
         QNetworkReply *missing = network.get(QNetworkRequest(QUrl(cast.pageUrl() + "secret")));
         QTRY_VERIFY(missing->isFinished());
         QCOMPARE(missing->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 404);
+        // others on the wi-fi, without the page's own path, get nothing
+        const QString root = QStringLiteral("http://127.0.0.1:%1/").arg(cast.pagePort());
+        QCOMPARE(cast.pageUrl().size(), root.size() + 9);
+        for (const QString &guess : {root, root + "index.html", root + "art"}) {
+            QNetworkReply *reply = network.get(QNetworkRequest(QUrl(guess)));
+            QTRY_VERIFY(reply->isFinished());
+            QCOMPARE(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 404);
+        }
+        QWebSocket stranger;
+        QSignalSpy strangerGone(&stranger, &QWebSocket::disconnected);
+        stranger.open(QUrl(QStringLiteral("ws://127.0.0.1:%1/ws").arg(cast.pagePort())));
+        QTRY_COMPARE(strangerGone.size(), 1);
+        QCOMPARE(cast.listeners(), 0);
 
         // as a television's browser would: it connects, the phone goes quiet
         QWebSocket socket;
@@ -228,7 +241,7 @@ private slots:
         const QJsonObject song = QJsonDocument::fromJson(texts.at(1).toUtf8()).object();
         QCOMPARE(song.value("title").toString(), QStringLiteral("Song"));
         // the phone's own cover comes from the phone, and only that one file
-        QCOMPARE(song.value("art").toString(), QStringLiteral("/art?1"));
+        QCOMPARE(song.value("art").toString(), QStringLiteral("art?1"));
         QNetworkReply *art = network.get(QNetworkRequest(QUrl(cast.pageUrl() + "art?1")));
         QTRY_VERIFY(art->isFinished());
         QCOMPARE(art->readAll(), QByteArray("\x89PNG fake"));

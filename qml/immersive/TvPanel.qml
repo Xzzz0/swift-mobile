@@ -37,6 +37,7 @@ Item {
         case TvCast.Unreachable: return qsTr("No TV answered there. Is it on the same Wi-Fi?")
         case TvCast.Refused: return qsTr("The TV did not let Swift in. Allow it under Settings → General → External Device Manager → Device Connection Manager.")
         case TvCast.NoNetwork: return qsTr("Swift could not open its page on this network.")
+        case TvCast.Untrusted: return qsTr("This TV identifies itself differently than last time, so Swift did not connect. If the TV was reset, trust it again.")
         default: return qsTr("Samsung TVs with Tizen show Swift's player in their browser. The phone and the TV need the same Wi-Fi.")
         }
     }
@@ -95,6 +96,7 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 visible: TvCast.state === TvCast.Opening && TvCast.problem === TvCast.NotOpened
                 text: TvCast.pageUrl
+                wrapMode: Text.WrapAnywhere
                 font.pixelSize: Appearance.fontSize.larger
                 font.weight: Font.Bold
                 color: root.scheme.primary
@@ -176,6 +178,14 @@ Item {
                 }
             }
 
+            TextButton {
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: TvCast.state === TvCast.Off && TvCast.problem === TvCast.Untrusted
+                scheme: root.scheme
+                symbol: "verified_user"
+                text: qsTr("Trust This TV Again")
+                onClicked: TvCast.trustAgain()
+            }
             TextButton {
                 anchors.horizontalCenter: parent.horizontalCenter
                 visible: TvCast.state !== TvCast.Off
