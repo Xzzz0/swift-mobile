@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swift</title>
+<!-- the television's side of the tv stream mode: the phone serves this page
+     and, over one websocket at /ws, what is playing and the sound itself.
+     written for the browser of a 2021 samsung television (a chromium 76),
+     so nothing newer than es2017. -->
+<style>
+@font-face { font-family: "Google Sans Flex"; src: url("/font.ttf"); font-weight: 100 1000; }
+:root { --primary: #8fd0ff; --on: #ffffff; --soft: rgba(255,255,255,0.72); --dim: rgba(255,255,255,0.42); --base: #1b2a36; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f13; color: var(--on);
+  font-family: "Google Sans Flex", "Google Sans", Roboto, sans-serif; cursor: none; }
+#backdrop { position: absolute; inset: 0; left: 0; top: 0; right: 0; bottom: 0; background: var(--base); transition: background 1.2s; }
+#backdropArt { position: absolute; left: -10%; top: -10%; width: 120%; height: 120%; background-size: cover; background-position: center;
+  filter: blur(80px) saturate(1.3); opacity: 0.55; transition: opacity 1.2s; }
+#shade { position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+  background: radial-gradient(ellipse at 25% 45%, rgba(255,255,255,0.10), rgba(0,0,0,0) 55%), linear-gradient(180deg, rgba(0,0,0,0.05), rgba(0,0,0,0.45)); }
+#blobs { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; }
+.blob { position: absolute; opacity: 0.07; fill: #fff; animation: turn 90s linear infinite; }
+@keyframes turn { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+#stage { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; padding: 6vh 6vw; }
+#player { width: 38vw; display: flex; flex-direction: column; align-items: center; transition: width 0.6s; }
+#stage.alone #player { width: 46vw; }
+#coverBox { position: relative; width: 44vh; height: 44vh; margin-bottom: 4.5vh; }
+#ring { position: absolute; left: -18%; top: -18%; width: 136%; height: 136%; }
+#cover { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border-radius: 9%; background: rgba(255,255,255,0.08) center / cover no-repeat;
+  box-shadow: 0 3vh 8vh rgba(0,0,0,0.45); transition: transform 0.6s cubic-bezier(.34,1.56,.64,1); }
+#cover.pop { transform: scale(0.88); }
+#title { font-size: 5.2vh; font-weight: 750; text-align: center; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-shadow: 0 0.3vh 1.2vh rgba(0,0,0,0.35); }
+#artists { margin-top: 1.4vh; font-size: 2.9vh; font-weight: 500; color: var(--soft); text-align: center; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#album { margin-top: 0.8vh; font-size: 2vh; color: var(--dim); text-align: center; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#progress { width: 100%; display: flex; align-items: center; margin-top: 4vh; font-size: 1.9vh; color: var(--soft); font-variant-numeric: tabular-nums; }
+#progress span { width: 7vh; }
+#progress span:last-child { text-align: right; }
+#wave { flex: 1; height: 3vh; margin: 0 1.6vh; }
+#transport { display: flex; align-items: center; justify-content: center; margin-top: 3.4vh; }
+.button { width: 8vh; height: 8vh; margin: 0 2.2vh; border: none; background: transparent; display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; outline: none; transition: background 0.2s, transform 0.25s cubic-bezier(.34,1.56,.64,1); }
+.button svg { width: 4.6vh; height: 4.6vh; fill: #fff; }
+.button:focus, .button.focus { background: rgba(255,255,255,0.16); transform: scale(1.12); }
+#play { width: 11vh; height: 11vh; }
+#play svg.shape { position: absolute; width: 11vh; height: 11vh; fill: #fff; }
+#play svg.glyph { position: relative; fill: #141414; width: 5vh; height: 5vh; }
+#play:focus, #play.focus { background: transparent; transform: scale(1.1); }
+#lyrics { width: 44vw; height: 78vh; margin-left: 6vw; overflow: hidden; position: relative; transition: opacity 0.6s;
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 18%, #000 82%, transparent); }
+#stage.alone #lyrics { display: none; }
+#lines { position: absolute; left: 0; right: 0; top: 0; transition: transform 0.7s cubic-bezier(.2,.8,.2,1); will-change: transform; }
+.line { display: table; max-width: 100%; font-size: 4.4vh; font-weight: 750; line-height: 1.22; color: rgba(255,255,255,0.38); padding: 1.6vh 2.4vh; margin: 1.4vh 0; border-radius: 4vh;
+  transition: color 0.4s, background 0.4s, text-shadow 0.4s, transform 0.5s cubic-bezier(.34,1.56,.64,1); transform-origin: left center; }
+.line.active { color: #fff; background: rgba(255,255,255,0.13); text-shadow: 0 0 2.4vh rgba(255,255,255,0.55); transform: scale(1.04); }
+.line.gap { font-size: 3vh; }
+#lyrics.plain .line { color: rgba(255,255,255,0.8); font-size: 3.6vh; }
+#badge { position: absolute; left: 4vw; top: 5vh; display: flex; align-items: center; font-size: 2vh; color: var(--soft); font-weight: 600; letter-spacing: 0.05em; }
+#badge svg { width: 3vh; height: 3vh; margin-right: 1vh; fill: var(--primary); }
+#overlay { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: none; align-items: center; justify-content: center; flex-direction: column;
+  background: rgba(5,8,11,0.72); text-align: center; }
+#overlay.shown { display: flex; }
+#overlay h1 { font-size: 5vh; font-weight: 750; }
+#overlay p { margin-top: 2vh; font-size: 2.6vh; color: var(--soft); max-width: 60vw; }
+#key { margin-top: 4vh; width: 12vh; height: 12vh; border-radius: 50%; background: #fff; color: #111; font-size: 3.4vh; font-weight: 800;
+  display: flex; align-items: center; justify-content: center; animation: breathe 1.6s ease-in-out infinite; }
+@keyframes breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+</style>
+</head>
+<body>
+<div id="backdrop"><div id="backdropArt"></div><div id="shade"></div><div id="blobs"></div></div>
+<div id="badge"><svg viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/></svg><span id="badgeText">SWIFT</span></div>
+<div id="stage" class="alone">
+  <div id="player">
+    <div id="coverBox"><canvas id="ring"></canvas><div id="cover"></div></div>
+    <div id="title"></div>
+    <div id="artists"></div>
+    <div id="album"></div>
+    <div id="progress"><span id="elapsed">0:00</span><svg id="wave" preserveAspectRatio="none"></svg><span id="remaining">-0:00</span></div>
+    <div id="transport">
+      <button class="button" id="previous" tabindex="0"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+      <button class="button" id="play" tabindex="0"><svg class="shape" viewBox="-1 -1 2 2"><path id="cookie"/></svg><svg class="glyph" viewBox="0 0 24 24"><path id="glyph" d="M8 5v14l11-7z"/></svg></button>
+      <button class="button" id="next" tabindex="0"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+    </div>
+  </div>
+  <div id="lyrics"><div id="lines"></div></div>
+</div>
+<div id="overlay" class="shown"><h1 id="overlayTitle"></h1><p id="overlayText"></p><div id="key">OK</div></div>
+<script>
+(function () {
+  "use strict";
+  var words = {
+    en: { connecting: "Connecting to your phone…", lost: "The phone went away", lostText: "Swift is trying again. Keep the phone on the same Wi-Fi.",
+          sound: "Press OK to start the sound", soundText: "The television plays only after a button is pressed once.",
+          nothing: "Nothing playing", nothingText: "Choose a song on your phone.", badge: "SWIFT ON TV",
+          back: "Back on the phone", backText: "Swift plays on your phone again. You can close this page." },
+    de: { connecting: "Verbinde mit deinem Handy…", lost: "Das Handy ist weg", lostText: "Swift versucht es weiter. Lass das Handy im selben WLAN.",
+          sound: "Drück OK, um den Ton zu starten", soundText: "Der Fernseher spielt erst, wenn einmal eine Taste gedrückt wurde.",
+          nothing: "Gerade läuft nichts", nothingText: "Wähl auf dem Handy einen Song.", badge: "SWIFT AUF DEM TV",
+          back: "Zurück aufs Handy", backText: "Swift spielt wieder auf dem Handy. Du kannst die Seite schließen." },
+    ru: { connecting: "Подключение к телефону…", lost: "Телефон отключился", lostText: "Swift пробует снова. Телефон должен быть в той же сети Wi-Fi.",
+          sound: "Нажмите OK, чтобы включить звук", soundText: "Телевизор начинает играть только после нажатия кнопки.",
+          nothing: "Ничего не играет", nothingText: "Выберите песню на телефоне.", badge: "SWIFT НА ТВ",
+          back: "Снова на телефоне", backText: "Swift снова играет на телефоне. Эту страницу можно закрыть." }
+  };
+  var lang = (navigator.language || "en").slice(0, 2);
+  var say = words[lang] || words.en;
+  var $ = function (id) { return document.getElementById(id); };
+  $("badgeText").textContent = say.badge;
+
+  // --- shapes, as the app draws them --------------------------------------
+  function shapePath(points, waves, depth, phase) {
+    var d = "";
+    for (var i = 0; i <= points; ++i) {
+      var a = i / points * Math.PI * 2 + (phase || 0);
+      var r = 1 - depth + depth * Math.cos(waves * a);
+      d += (i ? "L" : "M") + (Math.cos(a) * r).toFixed(4) + " " + (Math.sin(a) * r).toFixed(4);
+    }
+    return d + "Z";
+  }
+  $("cookie").setAttribute("d", shapePath(180, 9, 0.06));
+  var blobs = $("blobs");
+  [[0.06, 0.86, 0.24, 8], [0.92, 0.14, 0.2, 6], [0.7, 0.96, 0.16, 5], [0.46, 0.04, 0.1, 9]].forEach(function (b, i) {
+    var size = Math.min(window.innerWidth, window.innerHeight) * b[2] * 2;
+    var g = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    g.setAttribute("viewBox", "-1 -1 2 2");
+    g.setAttribute("class", "blob");
+    g.setAttribute("width", size);
+    g.setAttribute("height", size);
+    g.style.left = (b[0] * window.innerWidth - size / 2) + "px";
+    g.style.top = (b[1] * window.innerHeight - size / 2) + "px";
+    g.style.animationDuration = (70 + i * 25) + "s";
+    g.style.animationDirection = i % 2 ? "reverse" : "normal";
+    var p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", shapePath(240, b[3], 0.22));
+    g.appendChild(p);
+    blobs.appendChild(g);
+  });
+
+  // --- what is playing -----------------------------------------------------
+  var song = null;
+  var state = { playing: false, positionMs: 0, durationMs: 0, at: 0 };
+  var lyrics = [];
+  var synced = false;
+  var activeLine = -1;
+
+  function overlay(title, text, key) {
+    $("overlayTitle").textContent = title;
+    $("overlayText").textContent = text;
+    $("key").style.display = key ? "flex" : "none";
+    $("overlay").className = title ? "shown" : "";
+  }
+  overlay(say.connecting, "", false);
+
+  function time(ms) {
+    var s = Math.max(0, Math.floor(ms / 1000));
+    return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2);
+  }
+
+  function showSong(next) {
+    var changed = !song || song.title !== next.title || song.art !== next.art;
+    song = next;
+    $("title").textContent = next.title || say.nothing;
+    $("artists").textContent = next.artists || (next.title ? "" : say.nothingText);
+    $("album").textContent = next.album || "";
+    var art = next.art ? "url(\"" + next.art.replace(/"/g, "%22") + "\")" : "";
+    $("cover").style.backgroundImage = art;
+    $("backdropArt").style.backgroundImage = art;
+    var c = next.colors || {};
+    if (c.base) { document.documentElement.style.setProperty("--base", c.base); }
+    if (c.primary) { document.documentElement.style.setProperty("--primary", c.primary); }
+    if (changed) {
+      var cover = $("cover");
+      cover.className = "pop";
+      setTimeout(function () { cover.className = ""; }, 60);
+    }
+    lyrics = next.lyrics || [];
+    synced = !!next.synced;
+    activeLine = -1;
+    var lines = $("lines");
+    lines.innerHTML = "";
+    lyrics.forEach(function (line) {
+      var div = document.createElement("div");
+      div.className = "line" + (line.text ? "" : " gap");
+      div.textContent = line.text || "♪";
+      lines.appendChild(div);
+    });
+    lines.style.transform = "translateY(0px)";
+    $("lyrics").className = synced ? "" : "plain";
+    $("stage").className = lyrics.length ? "" : "alone";
+  }
+
+  // --- the sound -------------------------------------------------------------
+  var ctx = null, analyser = null, levels = null, nextTime = 0, rate = 48000;
+  function makeContext() {
+    if (ctx) { return; }
+    var Context = window.AudioContext || window.webkitAudioContext;
+    ctx = new Context();
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.75;
+    analyser.connect(ctx.destination);
+    levels = new Uint8Array(analyser.frequencyBinCount);
+    // resume() is not at once: the hint goes once the sound may play
+    ctx.onstatechange = function () {
+      if (ctx.state === "running" && connected) { overlay("", "", false); }
+    };
+  }
+  function soundBlocked() { return ctx && ctx.state === "suspended"; }
+  function unblock() {
+    makeContext();
+    if (ctx.state === "suspended") { ctx.resume(); }
+    if (connected) { overlay("", "", false); }
+  }
+  /// how far behind the phone the television sounds, in seconds
+  function latency() { return ctx ? Math.max(0, nextTime - ctx.currentTime) : 0; }
+  function play(buffer) {
+    makeContext();
+    // blocked, the clock stands still: what came would pile up and lag
+    if (soundBlocked()) {
+      if (connected) { overlay(say.sound, say.soundText, true); }
+      return;
+    }
+    var samples = new Int16Array(buffer);
+    var frames = samples.length >> 1;
+    if (!frames) { return; }
+    var block = ctx.createBuffer(2, frames, rate);
+    var left = block.getChannelData(0), right = block.getChannelData(1);
+    for (var i = 0, j = 0; i < frames; ++i, j += 2) {
+      left[i] = samples[j] / 32768;
+      right[i] = samples[j + 1] / 32768;
+    }
+    var now = ctx.currentTime;
+    // run dry (a pause, a slow network): wait a moment before starting again,
+    // so it does not stutter; drifted too far behind: catch up
+    if (nextTime < now + 0.02 || nextTime > now + 0.8) { nextTime = now + 0.3; }
+    var source = ctx.createBufferSource();
+    source.buffer = block;
+    source.connect(analyser);
+    source.start(nextTime);
+    nextTime += frames / rate;
+  }
+
+  // --- the phone -------------------------------------------------------------
+  var socket = null, connected = false, ended = false;
+  function send(command, value) {
+    if (socket && socket.readyState === 1) {
+      socket.send(JSON.stringify({ type: "command", command: command, value: value || 0 }));
+    }
+  }
+  function connect() {
+    socket = new WebSocket("ws://" + location.host + "/ws");
+    socket.binaryType = "arraybuffer";
+    socket.onopen = function () {
+      connected = true;
+      overlay(soundBlocked() ? say.sound : "", soundBlocked() ? say.soundText : "", soundBlocked());
+    };
+    socket.onmessage = function (event) {
+      if (typeof event.data !== "string") { play(event.data); return; }
+      var message = JSON.parse(event.data);
+      if (message.type === "hello") { rate = message.rate || 48000; }
+      else if (message.type === "song") { showSong(message); }
+      else if (message.type === "bye") { ended = true; }
+      else if (message.type === "state") {
+        state = { playing: !!message.playing, positionMs: message.positionMs || 0, durationMs: message.durationMs || 0, at: Date.now() };
+        $("glyph").setAttribute("d", state.playing ? "M6 19h4V5H6v14zm8-14v14h4V5h-4z" : "M8 5v14l11-7z");
+      }
+    };
+    socket.onclose = function () {
+      connected = false;
+      if (ended) { overlay(say.back, say.backText, false); return; }
+      overlay(say.lost, say.lostText, false);
+      setTimeout(connect, 1500);
+    };
+  }
+  connect();
+
+  // --- the remote -------------------------------------------------------------
+  var buttons = ["previous", "play", "next"];
+  var focused = 1;
+  function focusButton(index) {
+    focused = Math.max(0, Math.min(2, index));
+    buttons.forEach(function (id, i) { $(id).className = "button" + (i === focused ? " focus" : ""); });
+  }
+  focusButton(1);
+  function press(id) {
+    if (id === "previous") { send("previous"); }
+    else if (id === "next") { send("next"); }
+    else { send("toggle"); }
+  }
+  buttons.forEach(function (id, i) {
+    $(id).addEventListener("click", function () { unblock(); focusButton(i); press(id); });
+  });
+  try { if (window.tizen && tizen.tvinputdevice) { ["MediaPlayPause", "MediaPlay", "MediaPause", "MediaNext", "MediaPrevious", "MediaFastForward", "MediaRewind"].forEach(function (k) { tizen.tvinputdevice.registerKey(k); }); } } catch (e) {}
+  document.addEventListener("keydown", function (event) {
+    var wasBlocked = !ctx || soundBlocked();
+    unblock();
+    switch (event.keyCode) {
+    case 37: focusButton(focused - 1); break;
+    case 39: focusButton(focused + 1); break;
+    case 13: if (!wasBlocked) { press(buttons[focused]); } break;
+    case 10252: case 415: case 19: send("toggle"); break;
+    case 10233: case 417: send("next"); break;
+    case 10232: case 412: send("previous"); break;
+    default: return;
+    }
+    event.preventDefault();
+  });
+  document.addEventListener("click", unblock);
+
+  // --- every frame -------------------------------------------------------------
+  var ring = $("ring"), wave = $("wave");
+  var ringContext = ring.getContext("2d");
+  var phase = 0;
+  function position() {
+    var ms = state.positionMs + (state.playing ? Date.now() - state.at : 0) - latency() * 1000;
+    return Math.max(0, Math.min(ms, state.durationMs || ms));
+  }
+  function drawRing() {
+    var w = ring.clientWidth, h = ring.clientHeight;
+    if (ring.width !== w || ring.height !== h) { ring.width = w; ring.height = h; }
+    ringContext.clearRect(0, 0, w, h);
+    if (!analyser) { return; }
+    analyser.getByteFrequencyData(levels);
+    var bars = 72, cx = w / 2, cy = h / 2, inner = w * 0.39;
+    ringContext.lineCap = "round";
+    ringContext.lineWidth = Math.max(2, w * 0.011);
+    ringContext.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--primary") || "#8fd0ff";
+    for (var i = 0; i < bars; ++i) {
+      // the low half of the spectrum, mirrored, so both sides move alike
+      var bin = Math.floor((i < bars / 2 ? i : bars - 1 - i) / (bars / 2) * levels.length * 0.55);
+      var level = levels[bin] / 255;
+      var length = w * 0.012 + level * level * w * 0.09;
+      var a = i / bars * Math.PI * 2 - Math.PI / 2;
+      ringContext.globalAlpha = 0.45 + level * 0.55;
+      ringContext.beginPath();
+      ringContext.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+      ringContext.lineTo(cx + Math.cos(a) * (inner + length), cy + Math.sin(a) * (inner + length));
+      ringContext.stroke();
+    }
+    ringContext.globalAlpha = 1;
+  }
+  function drawWave(fraction) {
+    var w = wave.clientWidth, h = wave.clientHeight;
+    var played = w * fraction, mid = h / 2, amp = state.playing ? h * 0.22 : h * 0.05;
+    var d = "M0 " + mid.toFixed(1);
+    for (var x = 2; x <= played; x += 2) {
+      d += "L" + x + " " + (mid + Math.sin(x / (h * 0.9) - phase) * amp).toFixed(1);
+    }
+    wave.innerHTML = "<path d='" + d + "' fill='none' stroke='#fff' stroke-width='" + (h * 0.16).toFixed(1) + "' stroke-linecap='round'/>" +
+      "<line x1='" + (played + h * 0.4).toFixed(1) + "' y1='" + mid + "' x2='" + w + "' y2='" + mid + "' stroke='rgba(255,255,255,0.32)' stroke-width='" + (h * 0.14).toFixed(1) + "' stroke-linecap='round'/>";
+  }
+  function followLyrics(ms) {
+    if (!lyrics.length) { return; }
+    var lines = $("lines"), box = $("lyrics");
+    if (!synced) {
+      // plain words scroll with the song
+      var span = Math.max(0, lines.scrollHeight - box.clientHeight);
+      lines.style.transform = "translateY(" + (-span * (state.durationMs ? ms / state.durationMs : 0)).toFixed(0) + "px)";
+      return;
+    }
+    var index = -1;
+    for (var i = 0; i < lyrics.length && lyrics[i].t <= ms; ++i) { index = i; }
+    if (index === activeLine) { return; }
+    var children = lines.children;
+    if (activeLine >= 0 && children[activeLine]) { children[activeLine].className = children[activeLine].className.replace(" active", ""); }
+    activeLine = index;
+    var target = children[Math.max(0, index)];
+    if (index >= 0) { target.className += " active"; }
+    var offset = target.offsetTop + target.offsetHeight / 2 - box.clientHeight * 0.42;
+    lines.style.transform = "translateY(" + (-Math.max(0, offset)).toFixed(0) + "px)";
+  }
+  function frame() {
+    var ms = position();
+    if (state.playing) { phase += 0.08; }
+    $("elapsed").textContent = time(ms);
+    $("remaining").textContent = "-" + time(state.durationMs - ms);
+    drawWave(state.durationMs ? ms / state.durationMs : 0);
+    drawRing();
+    followLyrics(ms);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.swiftTv = { latency: latency, state: function () { return state; }, context: function () { return ctx; } };
+})();
+</script>
+</body>
+</html>

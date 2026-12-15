@@ -148,6 +148,13 @@ void swift_core_set_spectrum_enabled(const SwiftCore *core, bool enabled);
 /* 48 bands in 0...1. allocates nothing; returns how many were written. */
 size_t swift_core_spectrum_levels(const SwiftCore *core, float *out, size_t capacity);
 
+/* the tv stream mode: on, the phone plays silence and keeps what it would play */
+void swift_cast_set_enabled(bool enabled);
+/* the rate in hz of what swift_cast_read hands out, 0 before any sound */
+uint32_t swift_cast_rate(void);
+/* interleaved stereo floats kept for the television, oldest first */
+size_t swift_cast_read(float *out, size_t capacity);
+
 /* the equalizer's centre frequencies in hz; returns how many were written. */
 size_t swift_equalizer_frequencies(float *out, size_t capacity);
 

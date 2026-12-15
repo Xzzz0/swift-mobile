@@ -234,6 +234,7 @@ private slots:
         QTest::newRow("audio") << QStringLiteral("audio");
         QTest::newRow("pitch") << QStringLiteral("pitch");
         QTest::newRow("jam") << QStringLiteral("jam");
+        QTest::newRow("tv") << QStringLiteral("tv");
     }
 
     void immersivePanels()
@@ -348,9 +349,9 @@ private slots:
         QSignalSpy closing(player.get(), SIGNAL(closeRequested()));
         click(close->mapToScene(QPointF(close->width() / 2, close->height() / 2)));
         QCOMPARE(closing.count(), 1);
-        // the switcher's last segment, Pitch, on the right of the bar
+        // the switcher's last segment, the tv's, on the right of the bar
         click(switcher->mapToScene(QPointF(switcher->width() - 14, switcher->height() / 2)));
-        QTRY_COMPARE(player->property("panel").toString(), QStringLiteral("pitch"));
+        QTRY_COMPARE(player->property("panel").toString(), QStringLiteral("tv"));
     }
 
     /// in a short window the settings rail scrolls to its last destinations,
@@ -3279,7 +3280,7 @@ private slots:
         rig.render();
         const qreal folded = switcher->width();
         const QList<QQuickItem *> names = itemsNamed(switcher, QStringLiteral("segmentName"));
-        QCOMPARE(names.size(), 7);
+        QCOMPARE(names.size(), 8);
         for (QQuickItem *name : names) {
             QCOMPARE(name->width(), 0.0);
         }

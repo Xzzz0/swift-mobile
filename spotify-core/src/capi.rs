@@ -760,6 +760,34 @@ pub unsafe extern "C" fn swift_core_spectrum_levels(
     core.core.copy_spectrum_levels(out)
 }
 
+/// the tv stream mode: on, the phone plays silence and keeps what it would
+/// play for swift_cast_read
+#[unsafe(no_mangle)]
+pub extern "C" fn swift_cast_set_enabled(enabled: bool) {
+    crate::output::set_cast(enabled);
+}
+
+/// the rate in hz of what swift_cast_read hands out, 0 before any sound
+#[unsafe(no_mangle)]
+pub extern "C" fn swift_cast_rate() -> u32 {
+    crate::output::cast_rate()
+}
+
+/// interleaved stereo floats kept for the television, oldest first, as many
+/// as fit. returns how many were written.
+///
+/// # Safety
+/// `out` points to `capacity` writable floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swift_cast_read(out: *mut f32, capacity: usize) -> usize {
+    if out.is_null() {
+        return 0;
+    }
+    // SAFETY: the caller guarantees `capacity` writable floats.
+    let out = unsafe { std::slice::from_raw_parts_mut(out, capacity) };
+    crate::output::read_cast(out)
+}
+
 /// the equalizer's centre frequencies in hz, in band order. returns how many
 /// were written.
 ///

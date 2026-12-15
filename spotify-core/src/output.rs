@@ -7,6 +7,7 @@
 //! filled a block at a time and stopped while nothing plays.
 
 use std::{
+    collections::VecDeque,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -45,6 +46,55 @@ pub(crate) fn clear_lost() {
     LOST.store(false, Ordering::Release);
 }
 
+/// the tv stream mode: while it is on, what the device would play is kept
+/// for a television to fetch (swift_cast_read) and the phone plays silence.
+/// the device's own clock still paces it, so the music runs as fast as ever
+static CAST_ON: AtomicBool = AtomicBool::new(false);
+static CAST_RATE: AtomicU32 = AtomicU32::new(0);
+static CAST_BUFFER: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
+/// what is kept at most, unread: two seconds of stereo at 48 khz. no reader,
+/// and the oldest goes
+const CAST_KEEP: usize = 2 * 2 * 48_000;
+
+/// the tv stream mode on or off; off, anything kept is let go of
+pub(crate) fn set_cast(on: bool) {
+    CAST_ON.store(on, Ordering::Release);
+    if !on {
+        CAST_BUFFER.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+}
+
+/// the device's rate, of what swift_cast_read hands out
+pub(crate) fn cast_rate() -> u32 {
+    CAST_RATE.load(Ordering::Acquire)
+}
+
+/// interleaved stereo kept for the television, oldest first: as much as fits
+/// in `out`. returns how many floats were written
+pub(crate) fn read_cast(out: &mut [f32]) -> usize {
+    let mut buffer = CAST_BUFFER.lock().unwrap_or_else(PoisonError::into_inner);
+    // whole frames only, so left and right never swap
+    let count = buffer.len().min(out.len()) & !1;
+    for (slot, sample) in out.iter_mut().zip(buffer.drain(..count)) {
+        *slot = sample;
+    }
+    count
+}
+
+/// on the device's thread, after the block is filled
+fn cast_block(data: &mut [f32]) {
+    if !CAST_ON.load(Ordering::Acquire) {
+        return;
+    }
+    {
+        let mut buffer = CAST_BUFFER.lock().unwrap_or_else(PoisonError::into_inner);
+        buffer.extend(data.iter().copied());
+        let over = buffer.len().saturating_sub(CAST_KEEP) & !1;
+        buffer.drain(..over);
+    }
+    data.fill(0.0);
+}
+
 /// a stream on the default device, stopped until it is played, that plays the
 /// interleaved stereo `fill` writes. a device not of two channels or not of
 /// floats gets the same stereo, mixed down or padded, in its own format.
@@ -56,6 +106,12 @@ where
     let supported = device.default_output_config().ok()?;
     let config: cpal::StreamConfig = supported.config();
     let rate = config.sample_rate.0;
+    CAST_RATE.store(rate, Ordering::Release);
+    let mut fill = fill;
+    let fill = move |data: &mut [f32]| {
+        fill(data);
+        cast_block(data);
+    };
     // a thousand frames a callback rather than the device's usual 512: the
     // system's work for each callback is most of what the stream costs, and
     // at about 21 ms it is still no longer than an analysis hop, so the
@@ -495,6 +551,42 @@ mod tests {
                 return out;
             }
         }
+    }
+
+    /// one test for the tv stream mode, as its buffer is the process's own
+    #[test]
+    fn the_tv_stream_mode_keeps_the_sound_and_silences_the_phone() {
+        use super::{cast_block, read_cast, set_cast, CAST_KEEP};
+        let mut block: Vec<f32> = (0..8).map(|index| index as f32 + 1.0).collect();
+        cast_block(&mut block);
+        assert_eq!(block[0], 1.0, "off, the phone plays as ever");
+        let mut out = [0.0_f32; 16];
+        assert_eq!(read_cast(&mut out), 0);
+
+        set_cast(true);
+        cast_block(&mut block);
+        assert!(block.iter().all(|sample| *sample == 0.0), "on, the phone is silent");
+        let mut fresh: Vec<f32> = (0..8).map(|index| index as f32 + 1.0).collect();
+        cast_block(&mut fresh);
+        // whole frames only: three floats asked for, two handed out
+        let mut three = [0.0_f32; 3];
+        assert_eq!(read_cast(&mut three), 2);
+        assert_eq!(&three[..2], &[1.0, 2.0]);
+        // the rest of the first block, then the whole second one
+        assert_eq!(read_cast(&mut out), 14);
+        assert_eq!(&out[..8], &[3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 1.0, 2.0]);
+
+        // left unread, it keeps the newest two seconds
+        let mut long = vec![0.5_f32; CAST_KEEP + 1_000];
+        cast_block(&mut long);
+        let mut all = vec![0.0_f32; CAST_KEEP * 2];
+        assert_eq!(read_cast(&mut all), CAST_KEEP);
+
+        set_cast(false);
+        let mut again = vec![1.0_f32; 4];
+        cast_block(&mut again);
+        assert_eq!(read_cast(&mut out), 0);
+        assert_eq!(again[0], 1.0);
     }
 
     #[test]

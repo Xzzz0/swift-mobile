@@ -1,0 +1,653 @@
+#include "cast/TvCast.h"
+
+#include "app/Settings.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QJSEngine>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLoggingCategory>
+#include <QNetworkInterface>
+#include <QNetworkReply>
+#include <QSslError>
+#include <QTcpSocket>
+#include <QUrlQuery>
+
+#include <algorithm>
+#include <cmath>
+
+extern "C" {
+#include "swift_core.h"
+}
+
+Q_LOGGING_CATEGORY(lcCast, "swift.cast")
+
+namespace swift {
+
+namespace {
+
+TvCast *s_instance = nullptr;
+
+constexpr int kPumpMs = 25;
+/// a tenth of a second of stereo at 48 khz, the most sent at once
+constexpr qsizetype kChunkFloats = 9'600;
+/// how long a television gets to show its page
+constexpr int kOpenMs = 25'000;
+/// a remote channel with no answer this long is waiting for the person
+constexpr int kAskMs = 1'500;
+constexpr auto kSsdpTarget = "urn:samsung.com:device:RemoteControlReceiver:1";
+
+QString deviceName()
+{
+    return QStringLiteral("Swift");
+}
+
+QByteArray response(int status, const QByteArray &type, const QByteArray &body)
+{
+    const QByteArray reason = status == 200 ? "OK" : "Not Found";
+    return "HTTP/1.1 " + QByteArray::number(status) + " " + reason + "\r\nContent-Type: " + type
+         + "\r\nContent-Length: " + QByteArray::number(body.size())
+         + "\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" + body;
+}
+
+QString fontPath()
+{
+    const QString applicationDirectory = QCoreApplication::applicationDirPath();
+    const QStringList candidates {
+#ifdef Q_OS_ANDROID
+        QStringLiteral("assets:/fonts/"),
+#endif
+        applicationDirectory + QStringLiteral("/../share/swift/fonts/"),
+        applicationDirectory + QStringLiteral("/fonts/"),
+#ifdef SWIFT_BUILD_FONT_DIRECTORY
+        QStringLiteral(SWIFT_BUILD_FONT_DIRECTORY "/"),
+#endif
+    };
+    for (const QString &directory : candidates) {
+        const QString path = QDir::cleanPath(directory + QStringLiteral("GoogleSansFlex.ttf"));
+        if (QFile::exists(path)) {
+            return path;
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+TvCast::TvCast(QObject *parent)
+    : QObject(parent)
+    , m_read([](float *out, qsizetype capacity) { return qsizetype(swift_cast_read(out, size_t(capacity))); })
+    , m_rate([] { return int(swift_cast_rate()); })
+    , m_enable([](bool on) { swift_cast_set_enabled(on); })
+{
+    if (!s_instance) {
+        s_instance = this;
+    }
+    m_floats.resize(kChunkFloats);
+    m_pump.setInterval(kPumpMs);
+    m_pump.setTimerType(Qt::PreciseTimer);
+    connect(&m_pump, &QTimer::timeout, this, &TvCast::pump);
+    connect(&m_http, &QTcpServer::newConnection, this, [this] {
+        while (QTcpSocket *socket = m_http.nextPendingConnection()) {
+            serve(socket);
+        }
+    });
+    connect(&m_pageServer, &QWebSocketServer::newConnection, this, [this] {
+        while (QWebSocket *page = m_pageServer.nextPendingConnection()) {
+            addPage(page);
+        }
+    });
+
+    m_askTimer.setSingleShot(true);
+    m_askTimer.setInterval(kAskMs);
+    connect(&m_askTimer, &QTimer::timeout, this, [this] {
+        if (m_state == Connecting) {
+            enter(AskingTelevision);
+        }
+    });
+    m_openTimer.setSingleShot(true);
+    m_openTimer.setInterval(kOpenMs);
+    connect(&m_openTimer, &QTimer::timeout, this, [this] {
+        // the page did not come: the person can still type its address
+        if (m_state == Opening) {
+            enter(Opening, NotOpened);
+        }
+    });
+
+    connect(&m_remote, &QWebSocket::connected, this, [this] {
+        m_remoteOpen = true;
+        m_askTimer.start();
+    });
+    connect(&m_remote, &QWebSocket::disconnected, this, [this] {
+        const bool wasOpen = std::exchange(m_remoteOpen, false);
+        m_askTimer.stop();
+        // refused before it ever let swift in
+        if (m_state == Connecting || m_state == AskingTelevision) {
+            enter(Off, wasOpen ? Refused : Unreachable);
+        }
+    });
+    connect(&m_remote, &QWebSocket::textMessageReceived, this, &TvCast::remoteMessage);
+    connect(&m_remote, &QWebSocket::sslErrors, this, [this](const QList<QSslError> &) {
+        // a television's certificate is its own, signed by samsung for itself
+        m_remote.ignoreSslErrors();
+    });
+
+    m_searchTimer.setSingleShot(true);
+    m_searchTimer.setInterval(4'000);
+    connect(&m_searchTimer, &QTimer::timeout, this, [this] {
+        m_ssdp.close();
+        emit televisionsChanged();
+    });
+    connect(&m_ssdp, &QUdpSocket::readyRead, this, &TvCast::readSsdp);
+}
+
+TvCast::~TvCast()
+{
+    if (!m_pages.isEmpty() && m_enable) {
+        m_enable(false);
+    }
+    for (QWebSocket *page : std::as_const(m_pages)) {
+        page->disconnect(this);
+    }
+    if (s_instance == this) {
+        s_instance = nullptr;
+    }
+}
+
+TvCast *TvCast::create(QQmlEngine *, QJSEngine *)
+{
+    // the app makes its own; a test's engine gets one it then owns
+    if (!s_instance) {
+        return new TvCast(nullptr);
+    }
+    QJSEngine::setObjectOwnership(s_instance, QJSEngine::CppOwnership);
+    return s_instance;
+}
+
+TvCast *TvCast::instance()
+{
+    return s_instance;
+}
+
+void TvCast::setTelevisionPorts(quint16 api, quint16 remote, bool secureRemote)
+{
+    m_apiPort = api;
+    m_remotePort = remote;
+    m_secureRemote = secureRemote;
+}
+
+void TvCast::setSoundSource(std::function<qsizetype(float *, qsizetype)> read, std::function<int()> rate,
+                            std::function<void(bool)> enable)
+{
+    m_read = std::move(read);
+    m_rate = std::move(rate);
+    m_enable = std::move(enable);
+}
+
+void TvCast::enter(State state, Problem problem)
+{
+    if (m_state == state && m_problem == problem) {
+        return;
+    }
+    qCInfo(lcCast) << "state" << state << "problem" << problem;
+    m_state = state;
+    m_problem = problem;
+    emit changed();
+}
+
+QString TvCast::pageUrl() const
+{
+    if (!m_http.isListening()) {
+        return {};
+    }
+    const QHostAddress own = ownAddressFacing(QHostAddress(m_address));
+    return own.isNull() ? QString() : QStringLiteral("http://%1:%2/").arg(own.toString()).arg(m_http.serverPort());
+}
+
+QHostAddress TvCast::ownAddressFacing(const QHostAddress &television) const
+{
+    if (television.isLoopback()) {
+        return QHostAddress(QHostAddress::LocalHost);
+    }
+    QHostAddress fallback;
+    for (const QNetworkInterface &face : QNetworkInterface::allInterfaces()) {
+        if (!(face.flags() & QNetworkInterface::IsUp) || (face.flags() & QNetworkInterface::IsLoopBack)) {
+            continue;
+        }
+        for (const QNetworkAddressEntry &entry : face.addressEntries()) {
+            const QHostAddress ip = entry.ip();
+            if (ip.protocol() != QAbstractSocket::IPv4Protocol) {
+                continue;
+            }
+            if (!television.isNull() && entry.prefixLength() > 0 && television.isInSubnet(ip, entry.prefixLength())) {
+                return ip;
+            }
+            if (fallback.isNull()) {
+                fallback = ip;
+            }
+        }
+    }
+    return fallback;
+}
+
+QString TvCast::tokenFor(const QString &address) const
+{
+    Settings *settings = Settings::instance();
+    return settings ? settings->value(QStringLiteral("tvTokens/") + address).toString() : QString();
+}
+
+// --- finding televisions ---------------------------------------------------------
+
+void TvCast::search()
+{
+    m_ssdp.close();
+    if (!m_ssdp.bind(QHostAddress::AnyIPv4, 0)) {
+        return;
+    }
+    const QByteArray ask = QByteArray("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: ")
+                         + kSsdpTarget + "\r\n\r\n";
+    // twice: a datagram may be lost on wi-fi
+    for (int time = 0; time < 2; ++time) {
+        m_ssdp.writeDatagram(ask, QHostAddress(QStringLiteral("239.255.255.250")), 1900);
+    }
+    m_searchTimer.start();
+    emit televisionsChanged();
+}
+
+void TvCast::readSsdp()
+{
+    while (m_ssdp.hasPendingDatagrams()) {
+        QHostAddress from;
+        QByteArray answer(int(m_ssdp.pendingDatagramSize()), Qt::Uninitialized);
+        m_ssdp.readDatagram(answer.data(), answer.size(), &from);
+        if (!answer.contains("samsung")) {
+            continue;
+        }
+        const QString address = QHostAddress(from.toIPv4Address()).toString();
+        const bool known = std::any_of(m_televisions.cbegin(), m_televisions.cend(), [&](const QVariant &entry) {
+            return entry.toMap().value(QStringLiteral("address")).toString() == address;
+        });
+        if (known) {
+            continue;
+        }
+        // its name, from the same api a connection starts with
+        QNetworkRequest request(QUrl(QStringLiteral("http://%1:%2/api/v2/").arg(address).arg(m_apiPort)));
+        request.setTransferTimeout(3'000);
+        QNetworkReply *reply = m_network.get(request);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, address] {
+            reply->deleteLater();
+            const QJsonObject device = QJsonDocument::fromJson(reply->readAll()).object().value(QLatin1StringView("device")).toObject();
+            if (reply->error() != QNetworkReply::NoError || device.isEmpty()) {
+                return;
+            }
+            const bool known = std::any_of(m_televisions.cbegin(), m_televisions.cend(), [&](const QVariant &entry) {
+                return entry.toMap().value(QStringLiteral("address")).toString() == address;
+            });
+            if (!known) {
+                m_televisions.append(QVariantMap {{QStringLiteral("name"), device.value(QLatin1StringView("name")).toString()},
+                                                  {QStringLiteral("address"), address}});
+                emit televisionsChanged();
+            }
+        });
+    }
+}
+
+// --- connecting ---------------------------------------------------------------------
+
+void TvCast::start(const QString &address)
+{
+    const QHostAddress host(address.trimmed());
+    if (host.isNull()) {
+        enter(Off, Unreachable);
+        return;
+    }
+    if (m_state != Off) {
+        stop();
+    }
+    m_address = host.toString();
+    m_televisionName = m_address;
+    m_wasAsleep = false;
+    if (!listen()) {
+        enter(Off, NoNetwork);
+        return;
+    }
+    enter(Connecting);
+    QNetworkRequest request(QUrl(QStringLiteral("http://%1:%2/api/v2/").arg(m_address).arg(m_apiPort)));
+    request.setTransferTimeout(5'000);
+    QNetworkReply *reply = m_network.get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, address = m_address] {
+        reply->deleteLater();
+        if (address != m_address || m_state != Connecting) {
+            return;
+        }
+        if (reply->error() != QNetworkReply::NoError) {
+            qCWarning(lcCast) << "no television at" << address << reply->errorString();
+            enter(Off, Unreachable);
+            return;
+        }
+        readDevice(address, reply->readAll());
+    });
+}
+
+void TvCast::readDevice(const QString &, const QByteArray &body)
+{
+    const QJsonObject device = QJsonDocument::fromJson(body).object().value(QLatin1StringView("device")).toObject();
+    m_televisionName = device.value(QLatin1StringView("name")).toString(m_address);
+    m_mac = device.value(QLatin1StringView("wifiMac")).toString();
+    // a television asleep still answers here, and wakes over the network
+    const QString power = device.value(QLatin1StringView("PowerState")).toString();
+    m_wasAsleep = !power.isEmpty() && power != QLatin1StringView("on");
+    emit changed();
+    if (m_wasAsleep && !m_mac.isEmpty()) {
+        wake(m_mac);
+    }
+    connectRemote();
+}
+
+void TvCast::wake(const QString &mac)
+{
+    const QByteArray bytes = QByteArray::fromHex(mac.toLatin1().replace(':', "").replace('-', ""));
+    if (bytes.size() != 6) {
+        return;
+    }
+    QByteArray packet(6, char(0xff));
+    for (int copy = 0; copy < 16; ++copy) {
+        packet += bytes;
+    }
+    QUdpSocket socket;
+    socket.writeDatagram(packet, QHostAddress::Broadcast, 9);
+    socket.writeDatagram(packet, QHostAddress(m_address), 9);
+}
+
+void TvCast::connectRemote()
+{
+    QUrl url;
+    url.setScheme(m_secureRemote ? QStringLiteral("wss") : QStringLiteral("ws"));
+    url.setHost(m_address);
+    url.setPort(m_remotePort);
+    url.setPath(QStringLiteral("/api/v2/channels/samsung.remote.control"));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("name"), QString::fromLatin1(deviceName().toUtf8().toBase64()));
+    const QString token = tokenFor(m_address);
+    if (!token.isEmpty()) {
+        query.addQueryItem(QStringLiteral("token"), token);
+    }
+    url.setQuery(query);
+    m_remote.abort();
+    m_remote.open(url);
+}
+
+void TvCast::remoteMessage(const QString &message)
+{
+    const QJsonObject object = QJsonDocument::fromJson(message.toUtf8()).object();
+    const QString event = object.value(QLatin1StringView("event")).toString();
+    qCInfo(lcCast) << "television says" << event;
+    if (event == QLatin1StringView("ms.channel.connect")) {
+        m_askTimer.stop();
+        const QString token = object.value(QLatin1StringView("data")).toObject().value(QLatin1StringView("token")).toString();
+        if (!token.isEmpty()) {
+            if (Settings *settings = Settings::instance()) {
+                settings->setValue(QStringLiteral("tvTokens/") + m_address, token);
+            }
+        }
+        if (m_wasAsleep) {
+            // asleep, the power key wakes it; awake, it would put it to sleep
+            const QJsonObject key {{"method", "ms.remote.control"},
+                                   {"params", QJsonObject {{"Cmd", "Click"}, {"DataOfCmd", "KEY_POWER"},
+                                                           {"Option", "false"}, {"TypeOfRemote", "SendRemoteKey"}}}};
+            m_remote.sendTextMessage(QString::fromUtf8(QJsonDocument(key).toJson(QJsonDocument::Compact)));
+            enter(Opening);
+            pollUntilOn(20);
+            return;
+        }
+        openPage();
+    } else if (event == QLatin1StringView("ms.channel.unauthorized")) {
+        m_remote.abort();
+        enter(Off, Refused);
+    }
+}
+
+void TvCast::pollUntilOn(int triesLeft)
+{
+    QNetworkRequest request(QUrl(QStringLiteral("http://%1:%2/api/v2/").arg(m_address).arg(m_apiPort)));
+    request.setTransferTimeout(2'000);
+    QNetworkReply *reply = m_network.get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, triesLeft, address = m_address] {
+        reply->deleteLater();
+        if (address != m_address || m_state != Opening) {
+            return;
+        }
+        const QJsonObject device = QJsonDocument::fromJson(reply->readAll()).object().value(QLatin1StringView("device")).toObject();
+        if (device.value(QLatin1StringView("PowerState")).toString() == QLatin1StringView("on") || triesLeft <= 0) {
+            // a moment more for its home screen, which would cover the browser
+            QTimer::singleShot(2'500, this, [this, address] {
+                if (address == m_address && m_state == Opening) {
+                    openPage();
+                }
+            });
+            return;
+        }
+        QTimer::singleShot(1'000, this, [this, triesLeft, address] {
+            if (address == m_address && m_state == Opening) {
+                pollUntilOn(triesLeft - 1);
+            }
+        });
+    });
+}
+
+void TvCast::openPage()
+{
+    const QString url = pageUrl();
+    // the browser, opened at the page: as samsung's own apps do it
+    const QJsonObject launch {{"method", "ms.channel.emit"},
+                              {"params", QJsonObject {{"event", "ed.apps.launch"}, {"to", "host"},
+                                                      {"data", QJsonObject {{"appId", "org.tizen.browser"},
+                                                                            {"action_type", "NATIVE_LAUNCH"},
+                                                                            {"metaTag", url}}}}}};
+    m_remote.sendTextMessage(QString::fromUtf8(QJsonDocument(launch).toJson(QJsonDocument::Compact)));
+    qCInfo(lcCast) << "asked the television to open" << url;
+    if (m_pages.isEmpty()) {
+        enter(Opening);
+        m_openTimer.start();
+    }
+}
+
+void TvCast::stop()
+{
+    m_askTimer.stop();
+    m_openTimer.stop();
+    m_remote.abort();
+    m_remoteOpen = false;
+    const QJsonObject bye {{"type", "bye"}};
+    for (QWebSocket *page : std::exchange(m_pages, {})) {
+        page->disconnect(this);
+        page->sendTextMessage(QString::fromUtf8(QJsonDocument(bye).toJson(QJsonDocument::Compact)));
+        page->close();
+        page->deleteLater();
+    }
+    m_pump.stop();
+    if (m_enable) {
+        m_enable(false);
+    }
+    m_http.close();
+    m_address.clear();
+    m_televisionName.clear();
+    emit listenersChanged();
+    enter(Off);
+}
+
+// --- the page and the sound ---------------------------------------------------------
+
+bool TvCast::listen()
+{
+    if (m_http.isListening()) {
+        return true;
+    }
+    return m_http.listen(QHostAddress::AnyIPv4, kPagePort) || m_http.listen(QHostAddress::AnyIPv4, 0);
+}
+
+void TvCast::serve(QTcpSocket *socket)
+{
+    connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+    connect(socket, &QTcpSocket::readyRead, this, [this, socket] {
+        const QByteArray head = socket->peek(16'384);
+        const qsizetype end = head.indexOf("\r\n\r\n");
+        if (end < 0) {
+            if (head.size() >= 16'384) {
+                socket->abort();
+            }
+            return;
+        }
+        const QList<QByteArray> request = head.left(head.indexOf("\r\n")).split(' ');
+        const QByteArray path = request.value(1).split('?').value(0);
+        if (head.toLower().contains("upgrade: websocket") && path == "/ws") {
+            // the websocket server reads the handshake itself
+            socket->disconnect(this);
+            disconnect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            m_pageServer.handleConnection(socket);
+            return;
+        }
+        socket->read(end + 4);
+        if (request.value(0) != "GET") {
+            socket->write(response(404, "text/plain", "no"));
+        } else if (path == "/" || path == "/index.html") {
+            QFile page(QStringLiteral(":/qt/qml/Swift/resources/tv/index.html"));
+            socket->write(page.open(QIODevice::ReadOnly) ? response(200, "text/html; charset=utf-8", page.readAll())
+                                                         : response(404, "text/plain", "no page"));
+        } else if (path == "/art") {
+            QFile art(m_artFile);
+            if (!m_artFile.isEmpty() && art.open(QIODevice::ReadOnly)) {
+                const QByteArray bytes = art.read(16 * 1024 * 1024);
+                socket->write(response(200, bytes.startsWith("\x89PNG") ? "image/png" : "image/jpeg", bytes));
+            } else {
+                socket->write(response(404, "text/plain", "no cover"));
+            }
+        } else if (path == "/font.ttf") {
+            QFile font(fontPath());
+            if (font.open(QIODevice::ReadOnly)) {
+                socket->write(response(200, "font/ttf", font.readAll()));
+            } else {
+                socket->write(response(404, "text/plain", "no font"));
+            }
+        } else {
+            socket->write(response(404, "text/plain", "no such page"));
+        }
+        socket->disconnectFromHost();
+    });
+}
+
+void TvCast::addPage(QWebSocket *page)
+{
+    m_pages.append(page);
+    connect(page, &QWebSocket::textMessageReceived, this, [this](const QString &text) {
+        const QJsonObject message = QJsonDocument::fromJson(text.toUtf8()).object();
+        if (message.value(QLatin1StringView("type")).toString() != QLatin1StringView("command")) {
+            return;
+        }
+        const QString command = message.value(QLatin1StringView("command")).toString();
+        qCInfo(lcCast) << "the television's page says" << command;
+        if (command == QLatin1StringView("toggle") || command == QLatin1StringView("next")
+            || command == QLatin1StringView("previous")) {
+            emit commandReceived(command);
+        }
+    });
+    connect(page, &QWebSocket::disconnected, this, [this, page] {
+        m_pages.removeAll(page);
+        page->deleteLater();
+        emit listenersChanged();
+        if (m_pages.isEmpty()) {
+            // the television closed its page: the phone plays again
+            m_pump.stop();
+            if (m_enable) {
+                m_enable(false);
+            }
+            if (m_state == Streaming) {
+                enter(Opening, NotOpened);
+            }
+        }
+    });
+    // before any sound the rate is not known yet: the page assumes 48 khz
+    // until pump() tells it otherwise
+    const int rate = m_rate();
+    m_sentRate = rate;
+    page->sendTextMessage(QString::fromUtf8(QJsonDocument(QJsonObject {{"type", "hello"}, {"rate", rate > 0 ? rate : 48'000}})
+                                                .toJson(QJsonDocument::Compact)));
+    if (!m_song.isEmpty()) {
+        page->sendTextMessage(QString::fromUtf8(QJsonDocument(m_song).toJson(QJsonDocument::Compact)));
+    }
+    if (!m_playState.isEmpty()) {
+        page->sendTextMessage(QString::fromUtf8(QJsonDocument(m_playState).toJson(QJsonDocument::Compact)));
+    }
+    if (m_pages.size() == 1) {
+        if (m_enable) {
+            m_enable(true);
+        }
+        m_pump.start();
+    }
+    m_openTimer.stop();
+    emit listenersChanged();
+    enter(Streaming);
+}
+
+void TvCast::pump()
+{
+    const int rate = m_rate();
+    if (rate > 0 && rate != m_sentRate) {
+        m_sentRate = rate;
+        sendToPages(QJsonObject {{"type", "hello"}, {"rate", rate}});
+    }
+    for (;;) {
+        const qsizetype count = m_read(m_floats.data(), m_floats.size());
+        if (count <= 0) {
+            return;
+        }
+        QByteArray block(count * qsizetype(sizeof(qint16)), Qt::Uninitialized);
+        auto *out = reinterpret_cast<qint16 *>(block.data());
+        for (qsizetype index = 0; index < count; ++index) {
+            out[index] = qint16(std::lround(std::clamp(m_floats.at(index), -1.0f, 1.0f) * 32767.0f));
+        }
+        for (QWebSocket *page : std::as_const(m_pages)) {
+            page->sendBinaryMessage(block);
+        }
+        if (count < m_floats.size()) {
+            return;
+        }
+    }
+}
+
+void TvCast::sendToPages(const QJsonObject &message)
+{
+    const QString text = QString::fromUtf8(QJsonDocument(message).toJson(QJsonDocument::Compact));
+    for (QWebSocket *page : std::as_const(m_pages)) {
+        page->sendTextMessage(text);
+    }
+}
+
+void TvCast::publishSong(const QVariantMap &song)
+{
+    QJsonObject object = QJsonObject::fromVariantMap(song);
+    object.insert(QStringLiteral("type"), QStringLiteral("song"));
+    // a cover from the web the television loads itself; one of the phone's
+    // own files it gets from here. anything else (a picture made in the app)
+    // it goes without
+    const QUrl art(object.value(QLatin1StringView("art")).toString());
+    m_artFile = art.isLocalFile() ? art.toLocalFile() : QString();
+    if (!m_artFile.isEmpty()) {
+        object.insert(QStringLiteral("art"), QStringLiteral("/art?%1").arg(++m_artCount));
+    } else if (art.scheme() != QLatin1StringView("http") && art.scheme() != QLatin1StringView("https")) {
+        object.insert(QStringLiteral("art"), QString());
+    }
+    m_song = object;
+    qCInfo(lcCast) << "now playing" << object.value(QLatin1StringView("title")).toString() << "to" << m_pages.size() << "pages";
+    sendToPages(m_song);
+}
+
+void TvCast::publishState(bool playing, double positionMs, double durationMs)
+{
+    m_playState = QJsonObject {{"type", "state"}, {"playing", playing}, {"positionMs", positionMs}, {"durationMs", durationMs}};
+    sendToPages(m_playState);
+}
+
+} // namespace swift

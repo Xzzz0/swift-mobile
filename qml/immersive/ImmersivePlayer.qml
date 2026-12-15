@@ -22,7 +22,7 @@ FocusScope {
 
     readonly property bool lyricsAvailable: Player.loadingLyrics || (Player.hasLyrics && Player.lyrics.count > 0)
     /// the switch's segments, in order; "" is the artwork alone
-    readonly property list<string> panels: ["", "lyrics", "queue", "jam", "sleep", "audio", "pitch"]
+    readonly property list<string> panels: ["", "lyrics", "queue", "jam", "sleep", "audio", "pitch", "tv"]
 
     /// what the layout makes room for beside the artwork. a phone has no
     /// room for both, so there the cover must not show before an open panel
@@ -315,7 +315,8 @@ FocusScope {
                 Segment { symbol: "groups"; tooltip: qsTr("Jam"); enabled: !Jellyfin.active },
                 Segment { symbol: "bedtime"; tooltip: qsTr("Sleep Timer") },
                 Segment { symbol: "tune"; tooltip: qsTr("Sound") },
-                Segment { symbol: "piano"; tooltip: qsTr("Pitch") }
+                Segment { symbol: "piano"; tooltip: qsTr("Pitch") },
+                Segment { symbol: "tv"; tooltip: qsTr("Play on a TV") }
             ]
             onActivated: (index) => {
                 const next = root.panels[index]
@@ -385,6 +386,7 @@ FocusScope {
                 case "audio": return sound
                 case "pitch": return pitch
                 case "jam": return jam
+                case "tv": return tv
                 default: return null
                 }
             }
@@ -433,6 +435,12 @@ FocusScope {
     Component {
         id: jam
         JamPanel {
+            scheme: root.scheme
+        }
+    }
+    Component {
+        id: tv
+        TvPanel {
             scheme: root.scheme
         }
     }

@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(Swift
-    VERSION 1.0.3
+    VERSION 1.1.0
     DESCRIPTION "A native Spotify client"
     LANGUAGES C CXX)
 # "-beta.1" on the beta branch: a test version, offered only to whoever
 # switched on test versions (Settings → About → Updates)
-set(SWIFT_VERSION_SUFFIX "")
+set(SWIFT_VERSION_SUFFIX "-beta.1")
 set(SWIFT_FULL_VERSION "${PROJECT_VERSION}${SWIFT_VERSION_SUFFIX}")
 
 set(CMAKE_CXX_STANDARD 20)
@@ -63,9 +63,8 @@ if(SWIFT_DESKTOP_INTEGRATION)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
 endif()
-if(SWIFT_SOLOIST)
-    find_package(Qt6 6.10 REQUIRED COMPONENTS WebSockets)
-endif()
+# the tv stream mode serves its page and the sound over websockets
+find_package(Qt6 6.10 REQUIRED COMPONENTS WebSockets)
 if(ANDROID)
     # asking for the permission to read music
     find_package(Qt6 6.10 REQUIRED COMPONENTS CorePrivate)
@@ -239,7 +238,7 @@ qt_add_qml_module(swift_app
     VERSION 1.0
     SOURCES ${SWIFT_SOURCES}
     QML_FILES ${SWIFT_QML}
-    RESOURCES resources/swift-icon.png resources/cameo.png
+    RESOURCES resources/swift-icon.png resources/cameo.png resources/tv/index.html
     DEPENDENCIES QtQuick)
 # BATCHABLE: the spectrum's material can be merged into the scene graph's
 # batches, which needs the extra vertex input qsb adds for it.
@@ -328,9 +327,7 @@ target_compile_definitions(swift_app PUBLIC $<$<BOOL:${SWIFT_SOLOIST}>:SWIFT_HAS
 if(TARGET Qt6::DBus)
     target_link_libraries(swift_app PUBLIC Qt6::DBus)
 endif()
-if(SWIFT_SOLOIST)
-    target_link_libraries(swift_app PUBLIC Qt6::WebSockets)
-endif()
+target_link_libraries(swift_app PUBLIC Qt6::WebSockets)
 if(SWIFT_DESKTOP_INTEGRATION)
     target_link_libraries(swift_app PUBLIC PkgConfig::PULSE)
 endif()

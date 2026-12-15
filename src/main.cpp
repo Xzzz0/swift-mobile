@@ -10,6 +10,7 @@
 #include "core/RustCore.h"
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
+#include "playback/Lyrics.h"
 #include "playback/PlaybackController.h"
 #include "render/SpectrumSource.h"
 #include "spotify/CredentialStore.h"
@@ -41,6 +42,9 @@
 #include "system/android/AndroidMedia.h"
 #endif
 #include "update/Updater.h"
+#include "cast/TvCast.h"
+
+#include <QDateTime>
 
 // qt counts android as linux, too
 #if (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)) || defined(Q_OS_WIN)
@@ -408,6 +412,59 @@ int main(int argc, char *argv[])
 #ifdef Q_OS_ANDROID
     updater.start();
 #endif
+
+    // the tv stream mode: what plays, for the television's page, and its
+    // remote's keys back to the player
+    TvCast tvCast(nullptr);
+    const auto publishSong = [&] {
+        const Song song = player.currentSong();
+        QVariantList lines;
+        LyricsModel *lyrics = player.lyrics();
+        for (int row = 0; row < lyrics->count(); ++row) {
+            const QModelIndex index = lyrics->index(row);
+            lines.append(QVariantMap {{QStringLiteral("t"), lyrics->data(index, LyricsModel::StartTimeMsRole)},
+                                      {QStringLiteral("text"), lyrics->data(index, LyricsModel::WordsRole)}});
+        }
+        const QColor primary = playerStyle.primary();
+        tvCast.publishSong({{QStringLiteral("title"), song.name},
+                            {QStringLiteral("artists"), song.artists},
+                            {QStringLiteral("album"), song.albumName},
+                            {QStringLiteral("art"), song.artworkUrl.toString()},
+                            {QStringLiteral("synced"), player.lyricsSynchronized()},
+                            {QStringLiteral("lyrics"), lines},
+                            {QStringLiteral("colors"), QVariantMap {{QStringLiteral("primary"), primary.lighter(130).name()},
+                                                                    {QStringLiteral("base"), primary.darker(320).name()}}}});
+    };
+    const auto publishState = [&] { tvCast.publishState(player.isPlaying(), player.positionMs(), player.durationMs()); };
+    QObject::connect(&player, &PlaybackController::currentSongChanged, &tvCast, publishSong);
+    QObject::connect(&player, &PlaybackController::lyricsChanged, &tvCast, publishSong);
+    QObject::connect(&playerStyle, &PlayerStyle::paletteChanged, &tvCast, publishSong);
+    QObject::connect(&player, &PlaybackController::playingChanged, &tvCast, publishState);
+    QObject::connect(&player, &PlaybackController::durationChanged, &tvCast, publishState);
+    // the page runs its own clock; once in a while it is set right, and at once after a seek
+    QObject::connect(&player, &PlaybackController::positionChanged, &tvCast,
+                     [&, last = qint64(0), lastPosition = 0]() mutable {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const qint64 expected = lastPosition + (player.isPlaying() ? now - last : 0);
+        if (tvCast.listeners() > 0 && (now - last > 3000 || std::abs(player.positionMs() - expected) > 1500)) {
+            last = now;
+            lastPosition = player.positionMs();
+            publishState();
+        }
+    });
+    QObject::connect(&tvCast, &TvCast::listenersChanged, &tvCast, [&] {
+        publishSong();
+        publishState();
+    });
+    QObject::connect(&tvCast, &TvCast::commandReceived, &player, [&](const QString &command) {
+        if (command == QLatin1StringView("toggle")) {
+            player.togglePlayback();
+        } else if (command == QLatin1StringView("next")) {
+            player.skipForward();
+        } else {
+            player.skipBackward();
+        }
+    });
 
     QObject::connect(&instance, &SingleInstance::commandReceived, &app, &AppController::handleCommand);
 #ifndef Q_OS_ANDROID

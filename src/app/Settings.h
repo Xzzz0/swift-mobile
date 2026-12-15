@@ -87,8 +87,8 @@ public:
     static Settings *instance();
     static Settings *create(QQmlEngine *, QJSEngine *);
 
-    QVariant value(const QString &key, const QVariant &fallback = {}) const;
-    void setValue(const QString &key, const QVariant &value);
+    Q_INVOKABLE QVariant value(const QString &key, const QVariant &fallback = {}) const;
+    Q_INVOKABLE void setValue(const QString &key, const QVariant &value);
     void remove(const QString &key);
     bool contains(const QString &key) const;
     void sync();

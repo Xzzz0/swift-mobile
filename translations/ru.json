@@ -648,5 +648,21 @@
   "Check for Updates": "Проверить обновления",
   "Beta versions": "Бета-версии",
   "You get test versions with new features first. They can have bugs. Switch off to get only finished versions again; a test version stays until a finished one is newer.": "Вы первыми получаете тестовые версии с новыми функциями. В них могут быть ошибки. Выключите, чтобы снова получать только готовые версии; тестовая версия остаётся, пока не выйдет более новая готовая.",
-  "Switch on to try new features first, in test versions that can still have bugs.": "Включите, чтобы первыми пробовать новые функции в тестовых версиях, в которых ещё могут быть ошибки."
+  "Switch on to try new features first, in test versions that can still have bugs.": "Включите, чтобы первыми пробовать новые функции в тестовых версиях, в которых ещё могут быть ошибки.",
+  "Play on a TV": "Играть на телевизоре",
+  "Connecting to %1…": "Подключение к %1…",
+  "Allow Swift on your TV": "Разрешите Swift на телевизоре",
+  "Open Swift on your TV": "Откройте Swift на телевизоре",
+  "Opening Swift on %1…": "Открываем Swift на %1…",
+  "Your TV asks whether to let Swift in. Choose Allow with its remote.": "Телевизор спрашивает, пустить ли Swift. Выберите «Разрешить» пультом.",
+  "Open the TV's browser and go to this address:": "Откройте браузер на телевизоре и перейдите по этому адресу:",
+  "The sound comes from the TV now. If it stays quiet, press OK on the TV's remote once.": "Теперь звук идёт из телевизора. Если тихо, нажмите один раз OK на пульте.",
+  "No TV answered there. Is it on the same Wi-Fi?": "Там не ответил ни один телевизор. Он в той же сети Wi-Fi?",
+  "The TV did not let Swift in. Allow it under Settings → General → External Device Manager → Device Connection Manager.": "Телевизор не пустил Swift. Разрешите его в Настройки → Общие → Диспетчер внешних устройств → Диспетчер подключения устройств.",
+  "Swift could not open its page on this network.": "Swift не смог открыть свою страницу в этой сети.",
+  "Samsung TVs with Tizen show Swift's player in their browser. The phone and the TV need the same Wi-Fi.": "Телевизоры Samsung с Tizen показывают плеер Swift в браузере. Телефон и телевизор должны быть в одной сети Wi-Fi.",
+  "Looking for TVs…": "Ищем телевизоры…",
+  "Search Again": "Искать снова",
+  "TV's IP address": "IP-адрес телевизора",
+  "Play on This Phone": "Играть на этом телефоне"
 }
