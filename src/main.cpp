@@ -402,6 +402,9 @@ int main(int argc, char *argv[])
     JamSession jam(&session);
     SpectrumSource spectrum(&core, &player);
     Updater updater(&network, app.version(), paths::cacheDirectory());
+    updater.setBeta(settings.value(QStringLiteral("betaUpdates"), false).toBool());
+    QObject::connect(&updater, &Updater::betaChanged, &settings,
+                     [&] { settings.setValue(QStringLiteral("betaUpdates"), updater.beta()); });
 #ifdef Q_OS_ANDROID
     updater.start();
 #endif

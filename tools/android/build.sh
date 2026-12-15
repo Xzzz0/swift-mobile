@@ -48,6 +48,7 @@ unsigned=$build/android-build/build/outputs/apk/release/android-build-release-un
 tools=$A/Sdk/build-tools/37.0.0
 mkdir -p "$root/dist"
 version=$(sed -n 's/^ *VERSION \([0-9.]*\)$/\1/p' "$root/CMakeLists.txt" | head -1)
+version=$version$(sed -n 's/^set(SWIFT_VERSION_SUFFIX "\(.*\)")$/\1/p' "$root/CMakeLists.txt" | head -1)
 apk=$root/dist/Swift-$version-$abi.apk
 "$tools/zipalign" -f -P 16 4 "$unsigned" "$apk"
 "$tools/apksigner" sign --ks "$keystore" --ks-pass pass:swift-local "$apk"

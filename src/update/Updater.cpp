@@ -11,6 +11,9 @@
 #include <QNetworkReply>
 #include <QVersionNumber>
 
+#include <limits>
+#include <utility>
+
 #ifdef Q_OS_ANDROID
 #include <QJniEnvironment>
 #include <QJniObject>
@@ -131,18 +134,69 @@ void Updater::enter(State state, Failure failure)
     emit changed();
 }
 
+void Updater::setBeta(bool beta)
+{
+    if (m_beta == beta) {
+        return;
+    }
+    m_beta = beta;
+    emit betaChanged();
+    // set from the settings before it starts, it waits for the start
+    if (!m_timer.isActive()) {
+        return;
+    }
+    if (m_state == Checking) {
+        m_recheck = true;
+    } else {
+        check();
+    }
+}
+
+int Updater::compareVersions(const QString &a, const QString &b)
+{
+    // "1.1.0-beta.2": the numbers, then the test's own; a version with no
+    // test number is the finished one, after all its tests
+    const auto parts = [](QString text) {
+        if (text.startsWith(QLatin1Char('v'))) {
+            text.remove(0, 1);
+        }
+        qsizetype suffix = 0;
+        const QVersionNumber number = QVersionNumber::fromString(text, &suffix);
+        const QString rest = text.mid(suffix);
+        int test = std::numeric_limits<int>::max();
+        if (!rest.isEmpty()) {
+            const qsizetype dot = rest.lastIndexOf(QLatin1Char('.'));
+            bool ok = false;
+            const int parsed = rest.mid(dot + 1).toInt(&ok);
+            test = ok ? parsed : 0;
+        }
+        return std::pair {number, test};
+    };
+    const auto [numberA, testA] = parts(a);
+    const auto [numberB, testB] = parts(b);
+    if (const int numbers = QVersionNumber::compare(numberA, numberB); numbers != 0) {
+        return numbers;
+    }
+    return testA < testB ? -1 : testA > testB ? 1 : 0;
+}
+
 void Updater::check()
 {
     if (m_state != Idle && m_state != Available) {
         return;
     }
     enter(Checking);
-    QNetworkRequest ask = request(m_feed);
+    QNetworkRequest ask = request(m_beta ? m_allFeed : m_feed);
     ask.setRawHeader("Accept", "application/vnd.github+json");
     QNetworkReply *reply = m_network->get(ask);
     m_reply = reply;
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         reply->deleteLater();
+        if (std::exchange(m_recheck, false)) {
+            enter(m_version.isEmpty() ? Idle : Available);
+            check();
+            return;
+        }
         if (reply->error() != QNetworkReply::NoError) {
             qCWarning(lcUpdate) << "no answer about updates:" << reply->errorString();
             enter(m_version.isEmpty() ? Idle : Available, CheckFailed);
@@ -154,38 +208,67 @@ void Updater::check()
 
 void Updater::readRelease(const QByteArray &body)
 {
-    const QJsonObject release = QJsonDocument::fromJson(body).object();
-    QString tag = release.value(QLatin1StringView("tag_name")).toString();
-    if (tag.startsWith(QLatin1Char('v'))) {
-        tag.remove(0, 1);
+    // the latest release alone, or with test versions every release
+    const QJsonDocument document = QJsonDocument::fromJson(body);
+    QJsonArray releases;
+    if (document.isArray()) {
+        releases = document.array();
+    } else {
+        releases.append(document.object());
     }
-    const auto offered = QVersionNumber::fromString(tag);
-    if (offered.isNull()) {
-        qCWarning(lcUpdate) << "the latest release has no version";
-        enter(m_version.isEmpty() ? Idle : Available, CheckFailed);
-        return;
-    }
-    m_checkedAt = QDateTime::currentDateTimeUtc();
-    m_version.clear();
-    if (offered > QVersionNumber::fromString(m_installed)) {
+    QString best;
+    QUrl bestUrl;
+    qint64 bestSize = 0;
+    QByteArray bestSha256;
+    bool anyVersion = false;
+    for (const QJsonValue &entry : std::as_const(releases)) {
+        const QJsonObject release = entry.toObject();
+        if (release.value(QLatin1StringView("draft")).toBool()
+            || (!m_beta && release.value(QLatin1StringView("prerelease")).toBool())) {
+            continue;
+        }
+        QString tag = release.value(QLatin1StringView("tag_name")).toString();
+        if (tag.startsWith(QLatin1Char('v'))) {
+            tag.remove(0, 1);
+        }
+        if (QVersionNumber::fromString(tag).isNull()) {
+            continue;
+        }
+        anyVersion = true;
+        if (compareVersions(tag, m_installed) <= 0 || (!best.isEmpty() && compareVersions(tag, best) <= 0)) {
+            continue;
+        }
         const QJsonArray assets = release.value(QLatin1StringView("assets")).toArray();
         for (const QJsonValue &value : assets) {
             const QJsonObject asset = value.toObject();
             if (!asset.value(QLatin1StringView("name")).toString().endsWith(QLatin1StringView(kApkSuffix))) {
                 continue;
             }
-            m_apkUrl = QUrl(asset.value(QLatin1StringView("browser_download_url")).toString());
-            m_apkSize = asset.value(QLatin1StringView("size")).toInteger();
+            const QUrl url(asset.value(QLatin1StringView("browser_download_url")).toString());
+            const qint64 size = asset.value(QLatin1StringView("size")).toInteger();
             const QString digest = asset.value(QLatin1StringView("digest")).toString();
-            m_apkSha256 = digest.startsWith(QLatin1StringView("sha256:")) ? digest.mid(7).toLatin1().toLower() : QByteArray();
+            const QByteArray sha256 = digest.startsWith(QLatin1StringView("sha256:")) ? digest.mid(7).toLatin1().toLower() : QByteArray();
             // never anything that could not be checked
-            if (m_apkUrl.isValid() && m_apkSize > 0 && !m_apkSha256.isEmpty()) {
-                m_version = offered.toString();
+            if (url.isValid() && size > 0 && !sha256.isEmpty()) {
+                best = tag;
+                bestUrl = url;
+                bestSize = size;
+                bestSha256 = sha256;
             }
             break;
         }
     }
-    qCInfo(lcUpdate) << "installed" << m_installed << "latest" << tag << "offered" << !m_version.isEmpty();
+    if (!anyVersion) {
+        qCWarning(lcUpdate) << "the latest release has no version";
+        enter(m_version.isEmpty() ? Idle : Available, CheckFailed);
+        return;
+    }
+    m_checkedAt = QDateTime::currentDateTimeUtc();
+    m_version = best;
+    m_apkUrl = bestUrl;
+    m_apkSize = bestSize;
+    m_apkSha256 = bestSha256;
+    qCInfo(lcUpdate) << "installed" << m_installed << "beta" << m_beta << "offered" << (best.isEmpty() ? QStringLiteral("nothing") : best);
     enter(m_version.isEmpty() ? Idle : Available);
 }
 

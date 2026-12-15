@@ -34,6 +34,9 @@ class Updater : public QObject {
     Q_PROPERTY(Failure failure READ failure NOTIFY changed FINAL)
     /// when the repository last answered
     Q_PROPERTY(QDateTime checkedAt READ checkedAt NOTIFY changed FINAL)
+    /// test versions are offered too (Settings → About → Updates). switched,
+    /// it looks again at once
+    Q_PROPERTY(bool beta READ beta WRITE setBeta NOTIFY betaChanged FINAL)
 
 public:
     enum State { Idle, Checking, Available, Downloading, Installing };
@@ -42,6 +45,8 @@ public:
     Q_ENUM(Failure)
 
     static constexpr auto kFeed = "https://api.github.com/repos/Xzzz0/swift-mobile/releases/latest";
+    /// every release, test versions among them, newest first
+    static constexpr auto kAllFeed = "https://api.github.com/repos/Xzzz0/swift-mobile/releases?per_page=20";
     static constexpr qint64 kCheckEverySeconds = 2 * 60 * 60;
 
     Updater(QNetworkAccessManager *network, const QString &installedVersion, const QString &directory,
@@ -57,6 +62,14 @@ public:
     QDateTime checkedAt() const { return m_checkedAt; }
 
     void setFeed(const QUrl &feed) { m_feed = feed; }
+    void setAllFeed(const QUrl &feed) { m_allFeed = feed; }
+
+    bool beta() const { return m_beta; }
+    void setBeta(bool beta);
+
+    /// below 0 if a is older than b, 0 if the same, above 0 if newer. a test
+    /// version, "1.1.0-beta.2", comes before the version it leads up to
+    static int compareVersions(const QString &a, const QString &b);
 
     /// checks now and from here on by itself
     void start();
@@ -73,6 +86,7 @@ public:
 signals:
     void changed();
     void progressChanged();
+    void betaChanged();
     /// the downloaded, checked apk
     void downloaded(const QString &path);
 
@@ -86,6 +100,10 @@ private:
     QString m_installed;
     QString m_directory;
     QUrl m_feed;
+    QUrl m_allFeed {QString::fromLatin1(kAllFeed)};
+    bool m_beta = false;
+    /// switched while a check was out: its answer is for the other channel
+    bool m_recheck = false;
     QTimer m_timer;
     State m_state = Idle;
     Failure m_failure = None;

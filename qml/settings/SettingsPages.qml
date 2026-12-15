@@ -1153,6 +1153,16 @@ Item {
                         onClicked: Updater.version.length > 0 ? Updater.install() : Updater.check()
                     }
                 }
+                ConfigSwitch {
+                    objectName: "betaSwitch"
+                    text: qsTr("Beta versions")
+                    checked: Updater.beta
+                    onToggledTo: (checked) => Updater.beta = checked
+                }
+                NoteText {
+                    text: Updater.beta ? qsTr("You get test versions with new features first. They can have bugs. Switch off to get only finished versions again; a test version stays until a finished one is newer.")
+                                       : qsTr("Switch on to try new features first, in test versions that can still have bugs.")
+                }
             }
 
             ContentSection {

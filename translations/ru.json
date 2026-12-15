@@ -645,5 +645,8 @@
   "Could not look for updates. Check your connection and try again.": "Не удалось проверить обновления. Проверьте подключение и попробуйте ещё раз.",
   "Swift looks for updates every two hours while it is open.": "Swift проверяет обновления каждые два часа, пока открыт.",
   "This is the newest version. Last checked at %1.": "Это последняя версия. Проверено в %1.",
-  "Check for Updates": "Проверить обновления"
+  "Check for Updates": "Проверить обновления",
+  "Beta versions": "Бета-версии",
+  "You get test versions with new features first. They can have bugs. Switch off to get only finished versions again; a test version stays until a finished one is newer.": "Вы первыми получаете тестовые версии с новыми функциями. В них могут быть ошибки. Выключите, чтобы снова получать только готовые версии; тестовая версия остаётся, пока не выйдет более новая готовая.",
+  "Switch on to try new features first, in test versions that can still have bugs.": "Включите, чтобы первыми пробовать новые функции в тестовых версиях, в которых ещё могут быть ошибки."
 }

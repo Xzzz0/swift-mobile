@@ -21,6 +21,10 @@ public:
     QString digest = QStringLiteral("sha256:") + QString::fromLatin1(QCryptographicHash::hash(apk, QCryptographicHash::Sha256).toHex());
     QStringList names {QStringLiteral("Swift-arm64-v8a.apk"), QStringLiteral("Swift-x86_64.apk")};
     int status = 200;
+    /// every release, as the list of them answers: tag, and whether a test
+    /// version; empty answers with the latest alone
+    QList<std::pair<QString, bool>> all;
+    QStringList asked;
     int checks = 0;
     int downloads = 0;
 
@@ -32,9 +36,11 @@ public:
         connect(this, &QTcpServer::newConnection, this, [this] {
             QTcpSocket *socket = nextPendingConnection();
             connect(socket, &QTcpSocket::readyRead, this, [this, socket] {
-                const bool download = socket->readAll().startsWith("GET /apk");
+                const QByteArray request = socket->readAll();
+                const bool download = request.startsWith("GET /apk");
                 ++(download ? downloads : checks);
-                const QByteArray body = download ? apk : release();
+                asked << QString::fromLatin1(request.split(' ').value(1));
+                const QByteArray body = download ? apk : request.contains("/all") ? list() : release();
                 socket->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nConnection: close\r\nContent-Length: "
                               + QByteArray::number(body.size()) + "\r\n\r\n" + body);
                 socket->disconnectFromHost();
@@ -44,14 +50,23 @@ public:
     QUrl url(const QString &path = {}) const { return QUrl(QStringLiteral("http://127.0.0.1:%1/%2").arg(serverPort()).arg(path)); }
 
 private:
-    QByteArray release() const
+    QJsonObject releaseObject(const QString &tagName, bool prerelease) const
     {
         QJsonArray assets;
         for (const QString &name : names) {
             assets.append(QJsonObject {{"name", name}, {"size", 300'000}, {"digest", digest},
                                        {"browser_download_url", url(QStringLiteral("apk")).toString()}});
         }
-        return QJsonDocument(QJsonObject {{"tag_name", tag}, {"assets", assets}}).toJson();
+        return QJsonObject {{"tag_name", tagName}, {"prerelease", prerelease}, {"assets", assets}};
+    }
+    QByteArray release() const { return QJsonDocument(releaseObject(tag, false)).toJson(); }
+    QByteArray list() const
+    {
+        QJsonArray releases;
+        for (const auto &[name, prerelease] : all) {
+            releases.append(releaseObject(name, prerelease));
+        }
+        return QJsonDocument(releases).toJson();
     }
 };
 
@@ -61,6 +76,82 @@ class UpdaterTest : public QObject {
     QNetworkAccessManager m_network;
 
 private slots:
+    void versionsCompareWithTheirTests_data()
+    {
+        QTest::addColumn<QString>("a");
+        QTest::addColumn<QString>("b");
+        QTest::addColumn<int>("order");
+        QTest::newRow("numbers") << "1.0.3" << "1.0.2" << 1;
+        QTest::newRow("same") << "1.0.3" << "v1.0.3" << 0;
+        QTest::newRow("a test before its version") << "1.1.0-beta.1" << "1.1.0" << -1;
+        QTest::newRow("a test after the one before") << "1.1.0-beta.1" << "1.0.3" << 1;
+        QTest::newRow("tests in order") << "1.1.0-beta.2" << "1.1.0-beta.10" << -1;
+        QTest::newRow("the same test") << "1.1.0-beta.2" << "1.1.0-beta.2" << 0;
+    }
+    void versionsCompareWithTheirTests()
+    {
+        QFETCH(QString, a);
+        QFETCH(QString, b);
+        QFETCH(int, order);
+        const int found = Updater::compareVersions(a, b);
+        QCOMPARE(found < 0 ? -1 : found > 0 ? 1 : 0, order);
+        const int back = Updater::compareVersions(b, a);
+        QCOMPARE(back < 0 ? -1 : back > 0 ? 1 : 0, -order);
+    }
+
+    /// switched to test versions, it looks again at once, through every
+    /// release, and offers the newest test; switched back, only finished ones
+    void betaVersionsAreOfferedOnlyWhenSwitchedOn()
+    {
+        FakeReleases releases;
+        releases.tag = QStringLiteral("v1.0.3");
+        releases.all = {{QStringLiteral("v1.1.0-beta.2"), true}, {QStringLiteral("v1.1.0-beta.1"), true},
+                        {QStringLiteral("v1.0.3"), false}, {QStringLiteral("v1.0.2"), false}};
+        QTemporaryDir directory;
+        Updater updater(&m_network, QStringLiteral("1.0.3"), directory.path(), releases.url());
+        updater.setAllFeed(releases.url(QStringLiteral("all")));
+        updater.start();
+        QTRY_COMPARE(releases.checks, 1);
+        QTRY_COMPARE(updater.state(), Updater::Idle);
+        QCOMPARE(updater.version(), QString());
+
+        updater.setBeta(true);
+        QTRY_COMPARE(releases.checks, 2);
+        QTRY_COMPARE(updater.state(), Updater::Available);
+        QCOMPARE(updater.version(), QStringLiteral("1.1.0-beta.2"));
+        QCOMPARE(releases.asked.last(), QStringLiteral("/all"));
+
+        updater.setBeta(false);
+        QTRY_COMPARE(releases.checks, 3);
+        QTRY_COMPARE(updater.state(), Updater::Idle);
+        QCOMPARE(updater.version(), QString());
+    }
+
+    /// on a test version, a newer test is offered, and the finished version
+    /// it led up to; an older finished one is not
+    void aTestVersionMovesOnToNewerOnes()
+    {
+        FakeReleases releases;
+        releases.all = {{QStringLiteral("v1.1.0-beta.1"), true}, {QStringLiteral("v1.0.3"), false}};
+        QTemporaryDir directory;
+        Updater updater(&m_network, QStringLiteral("1.1.0-beta.1"), directory.path(), releases.url());
+        updater.setAllFeed(releases.url(QStringLiteral("all")));
+        updater.setBeta(true);
+        releases.tag = QStringLiteral("v1.0.3");
+        updater.check();
+        QTRY_COMPARE(updater.state(), Updater::Idle);
+        QCOMPARE(updater.version(), QString());
+        releases.all.prepend({QStringLiteral("v1.1.0"), false});
+        updater.check();
+        QTRY_COMPARE(updater.state(), Updater::Available);
+        QCOMPARE(updater.version(), QStringLiteral("1.1.0"));
+        updater.setBeta(false);
+        releases.tag = QStringLiteral("v1.1.0");
+        updater.check();
+        QTRY_VERIFY(updater.state() != Updater::Checking);
+        QCOMPARE(updater.version(), QStringLiteral("1.1.0"));
+    }
+
     void onlyANewerVersionIsOffered_data()
     {
         QTest::addColumn<QString>("tag");

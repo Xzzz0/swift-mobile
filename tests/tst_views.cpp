@@ -3375,6 +3375,8 @@ private slots:
     void windowControlsOnRightMovesControlsAndInspector()
     {
         Rig rig;
+        // the tray's menu is native, and the platform tests run on has none
+        rig.settings.setTrayIcon(false);
         rig.settings.setPerformanceMode(true);
         rig.settings.setShowWindowControls(true);
         rig.settings.setWindowControlsOnRight(false);

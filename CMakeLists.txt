@@ -1,9 +1,13 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(Swift
-    VERSION 1.0.2
+    VERSION 1.0.3
     DESCRIPTION "A native Spotify client"
     LANGUAGES C CXX)
+# "-beta.1" on the beta branch: a test version, offered only to whoever
+# switched on test versions (Settings → About → Updates)
+set(SWIFT_VERSION_SUFFIX "")
+set(SWIFT_FULL_VERSION "${PROJECT_VERSION}${SWIFT_VERSION_SUFFIX}")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -314,7 +318,7 @@ target_include_directories(swift_app PRIVATE tools/shape_atlas)
 # public so main.cpp, built in the swift target, starts mpris and the
 # sleep and device monitors
 target_compile_definitions(swift_app PUBLIC
-    SWIFT_VERSION="${PROJECT_VERSION}"
+    SWIFT_VERSION="${SWIFT_FULL_VERSION}"
     $<$<BOOL:${SWIFT_DESKTOP_INTEGRATION}>:SWIFT_DESKTOP_INTEGRATION>
     $<$<TARGET_EXISTS:Qt6::DBus>:SWIFT_HAS_DBUS>)
 target_compile_definitions(swift_app PRIVATE
@@ -390,7 +394,7 @@ if(ANDROID)
     set_target_properties(swift PROPERTIES
         QT_ANDROID_PACKAGE_NAME dev.quentino.swift
         QT_ANDROID_PACKAGE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/android
-        QT_ANDROID_VERSION_NAME ${PROJECT_VERSION}
+        QT_ANDROID_VERSION_NAME ${SWIFT_FULL_VERSION}
         QT_ANDROID_VERSION_CODE ${SWIFT_ANDROID_VERSION_CODE}
         QT_ANDROID_MIN_SDK_VERSION 28
         QT_ANDROID_TARGET_SDK_VERSION 36)
