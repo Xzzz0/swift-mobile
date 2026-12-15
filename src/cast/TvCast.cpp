@@ -52,7 +52,7 @@ QByteArray response(int status, const QByteArray &type, const QByteArray &body)
     const QByteArray reason = status == 200 ? "OK" : "Not Found";
     return "HTTP/1.1 " + QByteArray::number(status) + " " + reason + "\r\nContent-Type: " + type
          + "\r\nContent-Length: " + QByteArray::number(body.size())
-         + "\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" + body;
+         + "\r\nCache-Control: no-cache\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n" + body;
 }
 
 QString fontPath()

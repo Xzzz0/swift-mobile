@@ -208,6 +208,7 @@ private slots:
         QTRY_VERIFY(page->isFinished());
         QCOMPARE(page->error(), QNetworkReply::NoError);
         QVERIFY(page->readAll().contains("swiftTv"));
+        QCOMPARE(page->rawHeader("Referrer-Policy"), QByteArray("no-referrer"));
         QNetworkReply *missing = network.get(QNetworkRequest(QUrl(cast.pageUrl() + "secret")));
         QTRY_VERIFY(missing->isFinished());
         QCOMPARE(missing->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 404);
