@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include "core/Async.h"
 #include "library/SongListModel.h"
 #include "playback/InteractionState.h"
@@ -149,6 +151,12 @@ public:
     /// plays the list from a random song with shuffle on
     Q_INVOKABLE void shufflePlay(swift::SongListModel *model);
     Q_INVOKABLE void playSong(const swift::Song &song);
+    /// this one song alone, from this point in it (a wi-fi jam's song)
+    void playAt(const Song &song, int positionMs);
+    /// while set, toggle, skips and seeks the person makes go here instead:
+    /// "toggle", "next", "previous", "seek" (with the point); it answers
+    /// whether it took them
+    void setSteering(std::function<bool(const QString &command, int positionMs)> steer) { m_steer = std::move(steer); }
     /// debugging: plays a song whose load never finishes, so the loading
     /// animation of every visualizer can be watched for as long as wanted.
     /// it waits as a real load does, until paused, skipped or replaced
@@ -293,6 +301,7 @@ private:
     /// what plays was started elsewhere: skips go to the core, and what
     /// follows is up to whoever started it, until a song is played here
     bool m_remote = false;
+    std::function<bool(const QString &, int)> m_steer;
     bool m_audioOutputNeedsRestart = false;
     bool m_playing = false;
     bool m_loading = false;

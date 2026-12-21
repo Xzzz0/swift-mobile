@@ -311,8 +311,8 @@ FocusScope {
                 Segment { symbol: "image"; tooltip: qsTr("Artwork") },
                 Segment { symbol: "lyrics"; tooltip: qsTr("Lyrics"); enabled: root.lyricsAvailable },
                 Segment { symbol: "queue_music"; tooltip: qsTr("Playing Next") },
-                // a jam is spotify's, and plays spotify's songs
-                Segment { symbol: "groups"; tooltip: qsTr("Jam"); enabled: !Jellyfin.active },
+                // a wi-fi jam takes jellyfin too; spotify's jam is offered beside it
+                Segment { symbol: "groups"; tooltip: qsTr("Jam") },
                 Segment { symbol: "bedtime"; tooltip: qsTr("Sleep Timer") },
                 Segment { symbol: "tune"; tooltip: qsTr("Sound") },
                 Segment { symbol: "piano"; tooltip: qsTr("Pitch") },
@@ -434,8 +434,30 @@ FocusScope {
     }
     Component {
         id: jam
-        JamPanel {
-            scheme: root.scheme
+        Item {
+            id: jamHub
+            // spotify's own jam while one runs, else the one on the wi-fi
+            property bool spotify: Jam.active
+
+            Loader {
+                anchors.fill: parent
+                sourceComponent: jamHub.spotify && !WifiJam.active ? spotifyJam : wifiJam
+            }
+            Component {
+                id: wifiJam
+                WifiJamPanel {
+                    scheme: root.scheme
+                    offersSpotifyJam: Jam.available
+                    onSpotifyJamRequested: jamHub.spotify = true
+                }
+            }
+            Component {
+                id: spotifyJam
+                JamPanel {
+                    scheme: root.scheme
+                    onWifiJamRequested: jamHub.spotify = false
+                }
+            }
         }
     }
     Component {

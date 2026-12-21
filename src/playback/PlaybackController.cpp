@@ -549,6 +549,14 @@ void PlaybackController::playSong(const Song &song)
     beginPlayback(song, {song}, false);
 }
 
+void PlaybackController::playAt(const Song &song, int positionMs)
+{
+    m_queue = {song};
+    m_history.clear();
+    m_shuffledQueue.clear();
+    startPlayback(song, true, false, 0, quint32(std::max(positionMs, 0)));
+}
+
 void PlaybackController::playLoadingTest()
 {
     Song song;
@@ -857,6 +865,9 @@ QCoro::Task<QString> PlaybackController::filePath(Song song)
 
 void PlaybackController::togglePlayback()
 {
+    if (m_steer && m_steer(QStringLiteral("toggle"), 0)) {
+        return;
+    }
     if (!m_currentSong) {
         return;
     }
@@ -1031,6 +1042,9 @@ QCoro::Task<> PlaybackController::restartAudioOutput(CancelToken token)
 
 void PlaybackController::skipBackward()
 {
+    if (m_steer && m_steer(QStringLiteral("previous"), 0)) {
+        return;
+    }
     if (m_remote && m_core->skipRemote(false)) {
         return;
     }
@@ -1060,6 +1074,9 @@ void PlaybackController::skipBackward()
 
 void PlaybackController::skipToPreviousSong()
 {
+    if (m_steer && m_steer(QStringLiteral("previous"), 0)) {
+        return;
+    }
     if (m_remote && m_core->skipRemote(false)) {
         return;
     }
@@ -1075,6 +1092,9 @@ void PlaybackController::skipToPreviousSong()
 
 void PlaybackController::skipForward()
 {
+    if (m_steer && m_steer(QStringLiteral("next"), 0)) {
+        return;
+    }
     if (m_remote && m_core->skipRemote(true)) {
         return;
     }
@@ -1085,6 +1105,9 @@ void PlaybackController::skipForward()
 
 void PlaybackController::seek(int requestedMs)
 {
+    if (m_steer && m_steer(QStringLiteral("seek"), requestedMs)) {
+        return;
+    }
     // until this song has loaded, or once it has finished, the core holds
     // something else: the previous song, or nothing it can resume.
     if (m_playbackNeedsLoad && !m_restoredPlayback) {

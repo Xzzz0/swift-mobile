@@ -3264,7 +3264,9 @@ private slots:
         call->succeed(QStringLiteral("200\n{}"));
         Rig::settle();
         QVERIFY(!rig.jam.isActive());
-        QTRY_VERIFY(!itemsNamed(player.get(), QStringLiteral("jamActive")).first()->isVisible());
+        // without a spotify jam the panel offers the one on the wi-fi again
+        QTRY_VERIFY(itemsNamed(player.get(), QStringLiteral("jamActive")).isEmpty());
+        QTRY_VERIFY(!itemsNamed(player.get(), QStringLiteral("wifiJamStart")).isEmpty());
     }
 
     /// the panel bar's glyphs unfold to show their names under the pointer

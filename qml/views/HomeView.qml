@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Templates as T
 import QtQuick.Controls.Basic
 import QtQuick.Effects
 import Swift
@@ -348,6 +349,39 @@ Flickable {
                 symbol: "library_music"
                 iconShape: "bun"
                 onClicked: Library.showPlaylists()
+            }
+            // listening together on the wi-fi, also before anything plays
+            HomeShortcut {
+                objectName: "wifiJamShortcut"
+                width: parent.sideBySide ? (parent.width - 12) / 2 : parent.width
+                visible: App.mobile
+                title: WifiJam.active ? WifiJam.jamName : qsTr("Jam in this Wi-Fi")
+                subtitle: WifiJam.active ? qsTr("Listening · %1").arg(WifiJam.members.length)
+                                         : qsTr("Listen together, Spotify or Jellyfin")
+                symbol: "groups"
+                iconShape: "cookie9"
+                onClicked: wifiJamSheet.open()
+            }
+        }
+
+        T.Popup {
+            id: wifiJamSheet
+            parent: T.Overlay.overlay
+            x: parent ? Math.round((parent.width - width) / 2) : 0
+            y: parent ? Math.max(UiState.safeTop + 16, Math.round((parent.height - height) / 2)) : 0
+            width: parent ? Math.min(parent.width - 24, 440) : 400
+            height: parent ? Math.min(parent.height - UiState.safeTop - 48, 720) : 600
+            modal: true
+            focus: true
+            padding: 0
+            closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
+            T.Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
+            background: Rectangle {
+                radius: 28
+                color: PlayerStyle.darkScheme.surfaceContainer
+            }
+            contentItem: WifiJamPanel {
+                scheme: PlayerStyle.darkScheme
             }
         }
 

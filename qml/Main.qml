@@ -152,6 +152,10 @@ ApplicationWindow {
         target: Jam
         function onSongAdded(song: song) { toast.show(qsTr("Added “%1” to the jam").arg(song.name)) }
     }
+    Connections {
+        target: WifiJam
+        function onSongAdded(song: song) { toast.show(qsTr("Added “%1” to the jam").arg(song.name)) }
+    }
 
     Connections {
         target: UiState

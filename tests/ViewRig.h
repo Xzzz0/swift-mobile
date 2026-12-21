@@ -15,6 +15,7 @@
 #include "spotify/SpotifySession.h"
 #include "theme/PlayerStyle.h"
 #include "jam/JamSession.h"
+#include "jam/WifiJam.h"
 #include "theme/Theme.h"
 #include "system/DiscordPresence.h"
 #include "update/Updater.h"
@@ -56,6 +57,7 @@ struct ViewRig {
     ArtworkCache artwork {&network};
     PlayerStyle style {&player, &theme, &artwork};
     JamSession jam {&session};
+    WifiJam wifiJam {&session, &player, nullptr};
     SpectrumSource spectrum {&core, &player};
     /// asks nobody until a test points it somewhere
     Updater updater {&network, QStringLiteral("1.0.0"), directory.filePath(QStringLiteral("update")), QUrl()};

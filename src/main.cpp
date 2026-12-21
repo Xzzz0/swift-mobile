@@ -18,6 +18,7 @@
 #include "system/SingleInstance.h"
 #include "theme/PlayerStyle.h"
 #include "jam/JamSession.h"
+#include "jam/WifiJam.h"
 #include "jellyfin/JellyfinClient.h"
 #include "theme/Theme.h"
 
@@ -404,6 +405,8 @@ int main(int argc, char *argv[])
     ArtworkCache artwork(&network);
     PlayerStyle playerStyle(&player, &theme, &artwork);
     JamSession jam(&session);
+    // a jam of swift's own on the wi-fi, across spotify and jellyfin
+    WifiJam wifiJam(&session, &player, nullptr);
     SpectrumSource spectrum(&core, &player);
     Updater updater(&network, app.version(), paths::cacheDirectory());
     updater.setBeta(settings.value(QStringLiteral("betaUpdates"), false).toBool());

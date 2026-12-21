@@ -89,11 +89,11 @@ StyledMenu {
     StyledMenuItem {
         objectName: "addToJamItem"
         // into the jam's queue, which everyone in it hears
-        visible: Jam.active && Jam.canAdd(root.song)
+        visible: WifiJam.active ? WifiJam.canAddSong(root.song) : Jam.active && Jam.canAdd(root.song)
         height: visible ? implicitHeight : 0
         text: qsTr("Add to Jam")
         symbol: "groups"
-        onTriggered: Jam.addSong(root.song)
+        onTriggered: WifiJam.active ? WifiJam.add(root.song) : Jam.addSong(root.song)
     }
 
     StyledMenu {

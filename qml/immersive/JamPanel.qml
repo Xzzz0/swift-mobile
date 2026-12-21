@@ -13,6 +13,7 @@ Item {
     property MaterialScheme scheme: PlayerStyle.darkScheme
     readonly property color secondaryText: Qt.rgba(1, 1, 1, 0.6)
     property bool copied: false
+    signal wifiJamRequested()
 
     // asked after every few seconds while it is open
     Component.onCompleted: Jam.watching = true
@@ -174,6 +175,15 @@ Item {
                 enabled: link.text.length > 0 && !Jam.busy
                 onClicked: Jam.join(link.text)
             }
+        }
+        TextButton {
+            anchors.horizontalCenter: parent.horizontalCenter
+            scheme: root.scheme
+            variant: TextButton.Text
+            labelColor: "white"
+            symbol: "wifi"
+            text: qsTr("Jam in this Wi-Fi Instead")
+            onClicked: root.wifiJamRequested()
         }
     }
 
