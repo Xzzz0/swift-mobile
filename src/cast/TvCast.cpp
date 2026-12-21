@@ -37,7 +37,7 @@ constexpr int kPumpMs = 25;
 /// a tenth of a second of stereo at 48 khz, the most sent at once
 constexpr qsizetype kChunkFloats = 9'600;
 /// how long a way of opening the browser gets before the next is tried
-constexpr int kNextWayMs = 7'000;
+constexpr int kNextWayMs = 5'000;
 /// how long a television gets to show its page: every way, then the address
 constexpr int kOpenMs = 3 * kNextWayMs;
 /// a remote channel with no answer this long is waiting for the person
@@ -119,9 +119,6 @@ TvCast::TvCast(QObject *parent)
     connect(&m_openTimer, &QTimer::timeout, this, [this] {
         // the page did not come: the person can still type its address
         if (m_state == Opening) {
-            if (!m_pageAsked) {
-                launchBrowserPlainly();
-            }
             enter(Opening, NotOpened);
         }
     });
@@ -473,15 +470,36 @@ void TvCast::remoteMessage(const QString &message)
         }
         if (m_wasAsleep) {
             // asleep, the power key wakes it; awake, it would put it to sleep
-            const QJsonObject key {{"method", "ms.remote.control"},
-                                   {"params", QJsonObject {{"Cmd", "Click"}, {"DataOfCmd", "KEY_POWER"},
-                                                           {"Option", "false"}, {"TypeOfRemote", "SendRemoteKey"}}}};
-            m_remote.sendTextMessage(QString::fromUtf8(QJsonDocument(key).toJson(QJsonDocument::Compact)));
+            pressKey("KEY_POWER");
             enter(Opening);
             pollUntilOn(20);
             return;
         }
         openPage();
+    } else if (event == QLatin1StringView("ms.remote.imeStart")) {
+        // the television's keyboard came up, on its browser's address bar:
+        // swift types the page's address there
+        qCInfo(lcCast) << "television says" << message.left(400);
+        m_keyboardSeen = true;
+        if (m_state == Opening && !m_pageAsked && m_typed < 3) {
+            typeAddress();
+        }
+    } else if (event == QLatin1StringView("ms.remote.touchEnable")) {
+        // a browser came to the front: if its keyboard does not come by
+        // itself, swift goes up to the address bar and opens it
+        qCInfo(lcCast) << "television says" << message.left(400);
+        if (m_state == Opening && !m_pageAsked && !m_keyboardSeen && !m_walked) {
+            m_walked = true;
+            QTimer::singleShot(3'000, this, [this, address = m_address] {
+                if (address == m_address && m_state == Opening && !m_pageAsked && !m_keyboardSeen) {
+                    qCInfo(lcCast) << "going up to the browser's address bar";
+                    for (int i = 0; i < 3; ++i) {
+                        pressKey("KEY_UP");
+                    }
+                    pressKey("KEY_ENTER");
+                }
+            });
+        }
     } else if (event == QLatin1StringView("ms.channel.unauthorized")) {
         m_remote.abort();
         enter(Off, Refused);
@@ -546,10 +564,22 @@ void TvCast::openPage(int attempt)
     qCInfo(lcCast) << "asked the television to open" << url << "with" << way.app << way.action;
     if (attempt == 0) {
         m_pageAsked = false;
+        m_keyboardSeen = false;
+        m_walked = false;
+        m_typed = 0;
         if (m_pages.isEmpty()) {
             enter(Opening);
             m_openTimer.start();
         }
+    }
+    if (attempt + 1 == int(std::size(kWays))) {
+        // the last way: the device api opens the browser at no page, and
+        // swift types the address once its keyboard is up
+        QTimer::singleShot(kNextWayMs, this, [this, address = m_address] {
+            if (address == m_address && m_state == Opening && !m_pageAsked && m_pages.isEmpty()) {
+                launchBrowserPlainly();
+            }
+        });
     }
     if (attempt + 1 < int(std::size(kWays))) {
         QTimer::singleShot(kNextWayMs, this, [this, attempt, address = m_address] {
@@ -560,6 +590,32 @@ void TvCast::openPage(int attempt)
     }
 }
 
+void TvCast::pressKey(const char *key)
+{
+    const QJsonObject press {{"method", "ms.remote.control"},
+                             {"params", QJsonObject {{"Cmd", "Click"}, {"DataOfCmd", key},
+                                                     {"Option", "false"}, {"TypeOfRemote", "SendRemoteKey"}}}};
+    m_remote.sendTextMessage(QString::fromUtf8(QJsonDocument(press).toJson(QJsonDocument::Compact)));
+}
+
+void TvCast::typeAddress()
+{
+    ++m_typed;
+    const QJsonObject text {{"method", "ms.remote.control"},
+                            {"params", QJsonObject {{"Cmd", QString::fromLatin1(pageUrl().toUtf8().toBase64())},
+                                                    {"DataOfCmd", "base64"}, {"TypeOfRemote", "SendInputString"}}}};
+    const QJsonObject done {{"method", "ms.remote.control"}, {"params", QJsonObject {{"TypeOfRemote", "SendInputEnd"}}}};
+    m_remote.sendTextMessage(QString::fromUtf8(QJsonDocument(text).toJson(QJsonDocument::Compact)));
+    m_remote.sendTextMessage(QString::fromUtf8(QJsonDocument(done).toJson(QJsonDocument::Compact)));
+    qCInfo(lcCast) << "typed the address into the television";
+    // a browser that only closed its keyboard is sent on with enter
+    QTimer::singleShot(1'500, this, [this, address = m_address] {
+        if (address == m_address && m_state == Opening && !m_pageAsked) {
+            pressKey("KEY_ENTER");
+        }
+    });
+}
+
 void TvCast::launchBrowserPlainly(int attempt)
 {
     // the remote channel's ways were ignored: the device api opens an app,
@@ -567,14 +623,15 @@ void TvCast::launchBrowserPlainly(int attempt)
     static constexpr const char *kBrowsers[] = {"org.tizen.browser", "3201907018807"};
     const QString app = QString::fromLatin1(kBrowsers[attempt]);
     QNetworkRequest request(QUrl(QStringLiteral("http://%1:%2/api/v2/applications/%3").arg(m_address).arg(m_apiPort).arg(app)));
-    request.setTransferTimeout(4'000);
+    // a television may open it and still not answer in time
+    request.setTransferTimeout(10'000);
     QNetworkReply *reply = m_network.post(request, QByteArray());
     connect(reply, &QNetworkReply::finished, this, [this, reply, app, attempt, address = m_address] {
         reply->deleteLater();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         qCInfo(lcCast) << "opened" << app << "through the device api:" << status << reply->errorString()
                        << reply->readAll().left(200);
-        if ((status < 200 || status >= 300) && attempt + 1 < int(std::size(kBrowsers)) && address == m_address
+        if (status >= 300 && attempt + 1 < int(std::size(kBrowsers)) && address == m_address
             && m_state == Opening) {
             launchBrowserPlainly(attempt + 1);
         }
@@ -666,9 +723,11 @@ void TvCast::serve(QTcpSocket *socket)
                                                          : response(404, "text/plain", "no page"));
         } else if (path == "/art") {
             QFile art(m_artFile);
-            if (!m_artFile.isEmpty() && art.open(QIODevice::ReadOnly)) {
-                const QByteArray bytes = art.read(16 * 1024 * 1024);
-                socket->write(response(200, bytes.startsWith("\x89PNG") ? "image/png" : "image/jpeg", bytes));
+            const QByteArray bytes = !m_artBytes.isEmpty() ? m_artBytes
+                : !m_artFile.isEmpty() && art.open(QIODevice::ReadOnly) ? art.read(16 * 1024 * 1024) : QByteArray();
+            if (!bytes.isEmpty()) {
+                socket->write(response(200, bytes.startsWith("\x89PNG") ? "image/png"
+                                            : bytes.startsWith("RIFF")  ? "image/webp" : "image/jpeg", bytes));
             } else {
                 socket->write(response(404, "text/plain", "no cover"));
             }
@@ -777,16 +836,33 @@ void TvCast::publishSong(const QVariantMap &song)
 {
     QJsonObject object = QJsonObject::fromVariantMap(song);
     object.insert(QStringLiteral("type"), QStringLiteral("song"));
-    // a cover from the web the television loads itself; one of the phone's
-    // own files it gets from here. anything else (a picture made in the app)
-    // it goes without
+    // the television gets every cover from here, beside the page: one from
+    // the web the phone fetches first, as the television may not reach its
+    // server (behind a vpn) nor should see a key in its address. anything
+    // else (a picture made in the app) it goes without
     const QUrl art(object.value(QLatin1StringView("art")).toString());
+    const int count = ++m_artCount;
     m_artFile = art.isLocalFile() ? art.toLocalFile() : QString();
-    if (!m_artFile.isEmpty()) {
-        // beside the page, under its own path
-        object.insert(QStringLiteral("art"), QStringLiteral("art?%1").arg(++m_artCount));
-    } else if (art.scheme() != QLatin1StringView("http") && art.scheme() != QLatin1StringView("https")) {
-        object.insert(QStringLiteral("art"), QString());
+    m_artBytes.clear();
+    object.insert(QStringLiteral("art"), m_artFile.isEmpty() ? QString() : QStringLiteral("art?%1").arg(count));
+    if (art.scheme() == QLatin1StringView("http") || art.scheme() == QLatin1StringView("https")) {
+        QNetworkRequest request(art);
+        request.setTransferTimeout(15'000);
+        QNetworkReply *reply = m_network.get(request);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, count] {
+            reply->deleteLater();
+            const QByteArray bytes = reply->read(16 * 1024 * 1024);
+            if (count != m_artCount) {
+                return;
+            }
+            if (reply->error() != QNetworkReply::NoError || bytes.isEmpty()) {
+                qCWarning(lcCast) << "no cover for the television:" << reply->errorString();
+                return;
+            }
+            m_artBytes = bytes;
+            m_song.insert(QStringLiteral("art"), QStringLiteral("art?%1").arg(count));
+            sendToPages(m_song);
+        });
     }
     m_song = object;
     qCInfo(lcCast) << "now playing" << object.value(QLatin1StringView("title")).toString() << "to" << m_pages.size() << "pages";

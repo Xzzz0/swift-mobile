@@ -114,6 +114,8 @@ private:
     void remoteMessage(const QString &message);
     void openPage(int attempt = 0);
     void launchBrowserPlainly(int attempt = 0);
+    void pressKey(const char *key);
+    void typeAddress();
     void wake(const QString &mac);
     void pollUntilOn(int triesLeft);
     void serve(QTcpSocket *socket);
@@ -150,6 +152,10 @@ private:
     QJsonObject m_song;
     /// the cover of a song from the phone's own files, served at /art
     QString m_artFile;
+    QByteArray m_artBytes;
+    bool m_keyboardSeen = false;
+    bool m_walked = false;
+    int m_typed = 0;
     int m_artCount = 0;
     QJsonObject m_playState;
     int m_sentRate = 0;

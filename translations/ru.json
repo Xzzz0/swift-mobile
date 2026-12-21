@@ -673,7 +673,7 @@
   "Open Swift on your TV": "Откройте Swift на телевизоре",
   "Opening Swift on %1…": "Открываем Swift на %1…",
   "Your TV asks whether to let Swift in. Choose Allow with its remote.": "Телевизор спрашивает, пустить ли Swift. Выберите «Разрешить» пультом.",
-  "Your TV did not open its browser by itself. Open the browser (Internet) with the TV's remote and go to this address:": "Телевизор не открыл браузер сам. Откройте браузер (Internet) пультом и перейдите по этому адресу:",
+  "Your TV did not open Swift by itself. In the TV's browser, choose the address bar: Swift types the address in. Or type it yourself:": "Телевизор не открыл Swift сам. В браузере телевизора выберите адресную строку: Swift введёт адрес сам. Или введите его вручную:",
   "The sound comes from the TV now. If it stays quiet, press OK on the TV's remote once.": "Теперь звук идёт из телевизора. Если тихо, нажмите один раз OK на пульте.",
   "No TV answered there. Is it on the same Wi-Fi?": "Там не ответил ни один телевизор. Он в той же сети Wi-Fi?",
   "The TV did not let Swift in. Allow it under Settings → General → External Device Manager → Device Connection Manager.": "Телевизор не пустил Swift. Разрешите его в Настройки → Общие → Диспетчер внешних устройств → Диспетчер подключения устройств.",

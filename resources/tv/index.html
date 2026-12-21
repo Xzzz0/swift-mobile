@@ -17,12 +17,11 @@
 html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f13; color: var(--on);
   font-family: "Google Sans Flex", "Google Sans", Roboto, sans-serif; cursor: none; }
 #backdrop { position: absolute; inset: 0; left: 0; top: 0; right: 0; bottom: 0; background: var(--base); transition: background 1.2s; }
-#backdropArt { position: absolute; left: -10%; top: -10%; width: 120%; height: 120%; background-size: cover; background-position: center;
-  filter: blur(80px) saturate(1.3); opacity: 0.55; transition: opacity 1.2s; }
+#backdropArt { position: absolute; left: -10%; top: -10%; width: 120%; height: 120%; opacity: 0.55; transition: opacity 1.2s; }
 #shade { position: absolute; left: 0; top: 0; right: 0; bottom: 0;
   background: radial-gradient(ellipse at 25% 45%, rgba(255,255,255,0.10), rgba(0,0,0,0) 55%), linear-gradient(180deg, rgba(0,0,0,0.05), rgba(0,0,0,0.45)); }
 #blobs { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; }
-.blob { position: absolute; opacity: 0.07; fill: #fff; animation: turn 90s linear infinite; }
+.blob { position: absolute; opacity: 0.07; fill: #fff; animation: turn 90s linear infinite; will-change: transform; }
 @keyframes turn { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 #stage { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; padding: 6vh 6vw; }
 #player { width: 38vw; display: flex; flex-direction: column; align-items: center; transition: width 0.6s; }
@@ -58,8 +57,6 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f13; c
 .line.active { color: #fff; background: rgba(255,255,255,0.13); text-shadow: 0 0 2.4vh rgba(255,255,255,0.55); transform: scale(1.04); }
 .line.gap { font-size: 3vh; }
 #lyrics.plain .line { color: rgba(255,255,255,0.8); font-size: 3.6vh; }
-#badge { position: absolute; left: 4vw; top: 5vh; display: flex; align-items: center; font-size: 2vh; color: var(--soft); font-weight: 600; letter-spacing: 0.05em; }
-#badge svg { width: 3vh; height: 3vh; margin-right: 1vh; fill: var(--primary); }
 #overlay { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: none; align-items: center; justify-content: center; flex-direction: column;
   background: rgba(5,8,11,0.72); text-align: center; }
 #overlay.shown { display: flex; }
@@ -71,15 +68,14 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f13; c
 </style>
 </head>
 <body>
-<div id="backdrop"><div id="backdropArt"></div><div id="shade"></div><div id="blobs"></div></div>
-<div id="badge"><svg viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/></svg><span id="badgeText">SWIFT</span></div>
+<div id="backdrop"><canvas id="backdropArt" width="16" height="16"></canvas><div id="shade"></div><div id="blobs"></div></div>
 <div id="stage" class="alone">
   <div id="player">
     <div id="coverBox"><canvas id="ring"></canvas><div id="cover"></div></div>
     <div id="title"></div>
     <div id="artists"></div>
     <div id="album"></div>
-    <div id="progress"><span id="elapsed">0:00</span><svg id="wave" preserveAspectRatio="none"></svg><span id="remaining">-0:00</span></div>
+    <div id="progress"><span id="elapsed">0:00</span><svg id="wave" preserveAspectRatio="none"><path id="wavePlayed" fill="none" stroke="#fff" stroke-linecap="round"/><line id="waveLeft" stroke="rgba(255,255,255,0.32)" stroke-linecap="round"/></svg><span id="remaining">-0:00</span></div>
     <div id="transport">
       <button class="button" id="previous" tabindex="0"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
       <button class="button" id="play" tabindex="0"><svg class="shape" viewBox="-1 -1 2 2"><path id="cookie"/></svg><svg class="glyph" viewBox="0 0 24 24"><path id="glyph" d="M8 5v14l11-7z"/></svg></button>
@@ -95,21 +91,20 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f13; c
   var words = {
     en: { connecting: "Connecting to your phone…", lost: "The phone went away", lostText: "Swift is trying again. Keep the phone on the same Wi-Fi.",
           sound: "Press OK to start the sound", soundText: "The television plays only after a button is pressed once.",
-          nothing: "Nothing playing", nothingText: "Choose a song on your phone.", badge: "SWIFT ON TV",
+          nothing: "Nothing playing", nothingText: "Choose a song on your phone.",
           back: "Back on the phone", backText: "Swift plays on your phone again. You can close this page." },
     de: { connecting: "Verbinde mit deinem Handy…", lost: "Das Handy ist weg", lostText: "Swift versucht es weiter. Lass das Handy im selben WLAN.",
           sound: "Drück OK, um den Ton zu starten", soundText: "Der Fernseher spielt erst, wenn einmal eine Taste gedrückt wurde.",
-          nothing: "Gerade läuft nichts", nothingText: "Wähl auf dem Handy einen Song.", badge: "SWIFT AUF DEM TV",
+          nothing: "Gerade läuft nichts", nothingText: "Wähl auf dem Handy einen Song.",
           back: "Zurück aufs Handy", backText: "Swift spielt wieder auf dem Handy. Du kannst die Seite schließen." },
     ru: { connecting: "Подключение к телефону…", lost: "Телефон отключился", lostText: "Swift пробует снова. Телефон должен быть в той же сети Wi-Fi.",
           sound: "Нажмите OK, чтобы включить звук", soundText: "Телевизор начинает играть только после нажатия кнопки.",
-          nothing: "Ничего не играет", nothingText: "Выберите песню на телефоне.", badge: "SWIFT НА ТВ",
+          nothing: "Ничего не играет", nothingText: "Выберите песню на телефоне.",
           back: "Снова на телефоне", backText: "Swift снова играет на телефоне. Эту страницу можно закрыть." }
   };
   var lang = (navigator.language || "en").slice(0, 2);
   var say = words[lang] || words.en;
   var $ = function (id) { return document.getElementById(id); };
-  $("badgeText").textContent = say.badge;
 
   // --- shapes, as the app draws them --------------------------------------
   function shapePath(points, waves, depth, phase) {
@@ -160,6 +155,17 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f13; c
     return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2);
   }
 
+  // the cover, drawn tiny and stretched: as soft as a blur, at no cost
+  var ringColor = "#8fd0ff";
+  function paintBackdrop(url) {
+    var canvas = $("backdropArt"), g = canvas.getContext("2d");
+    g.clearRect(0, 0, canvas.width, canvas.height);
+    if (!url) { return; }
+    var image = new Image();
+    image.onload = function () { if (song && song.art === url) { g.drawImage(image, 0, 0, canvas.width, canvas.height); } };
+    image.src = url;
+  }
+
   function showSong(next) {
     var changed = !song || song.title !== next.title || song.art !== next.art;
     song = next;
@@ -168,10 +174,10 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f13; c
     $("album").textContent = next.album || "";
     var art = next.art ? "url(\"" + next.art.replace(/"/g, "%22") + "\")" : "";
     $("cover").style.backgroundImage = art;
-    $("backdropArt").style.backgroundImage = art;
+    paintBackdrop(next.art);
     var c = next.colors || {};
     if (c.base) { document.documentElement.style.setProperty("--base", c.base); }
-    if (c.primary) { document.documentElement.style.setProperty("--primary", c.primary); }
+    if (c.primary) { document.documentElement.style.setProperty("--primary", c.primary); ringColor = c.primary; }
     if (changed) {
       var cover = $("cover");
       cover.className = "pop";
@@ -211,6 +217,14 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f13; c
   }
   function soundBlocked() { return ctx && ctx.state === "suspended"; }
   function unblock() {
+    // the first key also fills the screen, as a television's browser allows it only then
+    var root = document.documentElement;
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+      try {
+        var asked = (root.requestFullscreen || root.webkitRequestFullscreen || function () {}).call(root);
+        if (asked && asked.catch) { asked.catch(function () {}); }
+      } catch (e) {}
+    }
     makeContext();
     if (ctx.state === "suspended") { ctx.resume(); }
     if (connected) { overlay("", "", false); }
@@ -320,8 +334,11 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f13; c
     var ms = state.positionMs + (state.playing ? Date.now() - state.at : 0) - latency() * 1000;
     return Math.max(0, Math.min(ms, state.durationMs || ms));
   }
+  var ringWidth = 0, ringHeight = 0;
+  window.addEventListener("resize", function () { ringWidth = 0; });
   function drawRing() {
-    var w = ring.clientWidth, h = ring.clientHeight;
+    if (!ringWidth) { ringWidth = ring.clientWidth; ringHeight = ring.clientHeight; }
+    var w = ringWidth, h = ringHeight;
     if (ring.width !== w || ring.height !== h) { ring.width = w; ring.height = h; }
     ringContext.clearRect(0, 0, w, h);
     if (!analyser) { return; }
@@ -329,7 +346,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f13; c
     var bars = 72, cx = w / 2, cy = h / 2, inner = w * 0.39;
     ringContext.lineCap = "round";
     ringContext.lineWidth = Math.max(2, w * 0.011);
-    ringContext.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--primary") || "#8fd0ff";
+    ringContext.strokeStyle = ringColor;
     for (var i = 0; i < bars; ++i) {
       // the low half of the spectrum, mirrored, so both sides move alike
       var bin = Math.floor((i < bars / 2 ? i : bars - 1 - i) / (bars / 2) * levels.length * 0.55);
@@ -344,16 +361,25 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f13; c
     }
     ringContext.globalAlpha = 1;
   }
+  var wavePlayed = $("wavePlayed"), waveLeft = $("waveLeft"), waveWidth = 0, waveHeight = 0;
   function drawWave(fraction) {
-    var w = wave.clientWidth, h = wave.clientHeight;
+    // its size read only when the window changes, not each frame
+    if (!waveWidth) { waveWidth = wave.clientWidth; waveHeight = wave.clientHeight; }
+    var w = waveWidth, h = waveHeight;
     var played = w * fraction, mid = h / 2, amp = state.playing ? h * 0.22 : h * 0.05;
     var d = "M0 " + mid.toFixed(1);
-    for (var x = 2; x <= played; x += 2) {
+    for (var x = 4; x <= played; x += 4) {
       d += "L" + x + " " + (mid + Math.sin(x / (h * 0.9) - phase) * amp).toFixed(1);
     }
-    wave.innerHTML = "<path d='" + d + "' fill='none' stroke='#fff' stroke-width='" + (h * 0.16).toFixed(1) + "' stroke-linecap='round'/>" +
-      "<line x1='" + (played + h * 0.4).toFixed(1) + "' y1='" + mid + "' x2='" + w + "' y2='" + mid + "' stroke='rgba(255,255,255,0.32)' stroke-width='" + (h * 0.14).toFixed(1) + "' stroke-linecap='round'/>";
+    wavePlayed.setAttribute("d", d);
+    wavePlayed.setAttribute("stroke-width", (h * 0.16).toFixed(1));
+    waveLeft.setAttribute("x1", (played + h * 0.4).toFixed(1));
+    waveLeft.setAttribute("x2", w);
+    waveLeft.setAttribute("y1", mid);
+    waveLeft.setAttribute("y2", mid);
+    waveLeft.setAttribute("stroke-width", (h * 0.14).toFixed(1));
   }
+  window.addEventListener("resize", function () { waveWidth = 0; });
   function followLyrics(ms) {
     if (!lyrics.length) { return; }
     var lines = $("lines"), box = $("lyrics");
@@ -374,15 +400,20 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0f13; c
     var offset = target.offsetTop + target.offsetHeight / 2 - box.clientHeight * 0.42;
     lines.style.transform = "translateY(" + (-Math.max(0, offset)).toFixed(0) + "px)";
   }
-  function frame() {
+  // thirty frames a second: a television's chip keeps up, and the eye does not see the difference
+  var lastFrame = 0, shownElapsed = "", shownRemaining = "";
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (now - lastFrame < 31) { return; }
+    lastFrame = now;
     var ms = position();
-    if (state.playing) { phase += 0.08; }
-    $("elapsed").textContent = time(ms);
-    $("remaining").textContent = "-" + time(state.durationMs - ms);
+    if (state.playing) { phase += 0.16; }
+    var elapsed = time(ms), remaining = "-" + time(state.durationMs - ms);
+    if (elapsed !== shownElapsed) { $("elapsed").textContent = shownElapsed = elapsed; }
+    if (remaining !== shownRemaining) { $("remaining").textContent = shownRemaining = remaining; }
     drawWave(state.durationMs ? ms / state.durationMs : 0);
     drawRing();
     followLyrics(ms);
-    requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
   window.swiftTv = { latency: latency, state: function () { return state; }, context: function () { return ctx; } };

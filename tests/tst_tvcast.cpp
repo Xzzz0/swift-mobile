@@ -40,6 +40,7 @@ public:
     QStringList received;
     QList<QByteArray> requests;
     QUrl remoteUrl;
+    QWebSocket *socket = nullptr;
 
     FakeTelevision()
     {
@@ -62,6 +63,7 @@ public:
         });
         connect(&remote, &QWebSocketServer::newConnection, this, [this] {
             QWebSocket *socket = remote.nextPendingConnection();
+            this->socket = socket;
             remoteUrl = socket->requestUrl();
             connect(socket, &QWebSocket::textMessageReceived, this, [this](const QString &text) { received.append(text); });
             if (allow) {
@@ -160,6 +162,61 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(cast.problem(), TvCast::NotOpened, 10'000);
         QCOMPARE(cast.state(), TvCast::Opening);
         QTRY_VERIFY(television.requests.contains("POST /api/v2/applications/org.tizen.browser HTTP/1.1"));
+        cast.stop();
+    }
+
+    void theAddressIsTypedWhenTheBrowsersKeyboardComesUp()
+    {
+        FakeTelevision television;
+        TvCast cast(nullptr);
+        bool enabled = false;
+        QList<float> pending;
+        useFakeSound(cast, &pending, &enabled);
+        cast.setTelevisionPorts(television.api.serverPort(), television.remote.serverPort(), false);
+
+        cast.start(QStringLiteral("127.0.0.1"));
+        QTRY_VERIFY(!television.received.isEmpty());
+        television.received.clear();
+        // as a samsung from 2020 says it when its address bar is chosen
+        television.socket->sendTextMessage(QStringLiteral(R"({"data":"url","entrylimit":2048,"event":"ms.remote.imeStart"})"));
+        QTRY_COMPARE(television.received.size(), 2);
+        const QJsonObject typed = QJsonDocument::fromJson(television.received.at(0).toUtf8()).object().value("params").toObject();
+        QCOMPARE(typed.value("TypeOfRemote").toString(), QStringLiteral("SendInputString"));
+        QCOMPARE(QByteArray::fromBase64(typed.value("Cmd").toString().toLatin1()), cast.pageUrl().toUtf8());
+        QCOMPARE(QJsonDocument::fromJson(television.received.at(1).toUtf8()).object().value("params").toObject().value("TypeOfRemote").toString(),
+                 QStringLiteral("SendInputEnd"));
+        // no page came: enter is pressed once more
+        QTRY_COMPARE(television.received.size(), 3);
+        QVERIFY(television.received.at(2).contains("KEY_ENTER"));
+        cast.stop();
+    }
+
+    void aCoverFromTheWebIsFetchedByThePhone()
+    {
+        FakeTelevision television;
+        TvCast cast(nullptr);
+        bool enabled = false;
+        QList<float> pending;
+        useFakeSound(cast, &pending, &enabled);
+        cast.setTelevisionPorts(television.api.serverPort(), television.remote.serverPort(), false);
+        cast.start(QStringLiteral("127.0.0.1"));
+        QTRY_COMPARE(cast.state(), TvCast::Opening);
+
+        QWebSocket page;
+        QStringList texts;
+        connect(&page, &QWebSocket::textMessageReceived, this, [&](const QString &text) { texts.append(text); });
+        page.open(QUrl(cast.pageUrl().replace(QStringLiteral("http"), QStringLiteral("ws")) + "ws"));
+        QTRY_COMPARE(cast.listeners(), 1);
+        // a server the television may not reach (here: the fake one's api)
+        cast.publishSong({{"title", "Song"}, {"art", QStringLiteral("http://127.0.0.1:%1/Items/1/Images/Primary?api_key=k").arg(television.api.serverPort())}});
+        QTRY_VERIFY(television.requests.contains("GET /Items/1/Images/Primary?api_key=k HTTP/1.1"));
+        QString art;
+        QTRY_VERIFY((art = QJsonDocument::fromJson(texts.constLast().toUtf8()).object().value("art").toString()).startsWith("art?"));
+        QNetworkAccessManager network;
+        QNetworkReply *reply = network.get(QNetworkRequest(QUrl(cast.pageUrl() + art)));
+        QTRY_VERIFY(reply->isFinished());
+        QCOMPARE(reply->error(), QNetworkReply::NoError);
+        QVERIFY(reply->readAll().contains("Living Room TV"));
         cast.stop();
     }
 
