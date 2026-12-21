@@ -394,7 +394,10 @@ void WifiJam::serve(QTcpSocket *socket)
         }
         const QList<QByteArray> request = head.left(head.indexOf("\r\n")).split(' ');
         const QByteArray path = request.value(1).split('?').value(0);
-        if (head.toLower().contains("upgrade: websocket") && path == "/ws") {
+        // a web page in a browser always says where it comes from; swift
+        // itself does not: so no page on the wi-fi steers a jam
+        const bool fromBrowser = head.toLower().contains("\r\norigin:");
+        if (head.toLower().contains("upgrade: websocket") && path == "/ws" && !fromBrowser) {
             socket->disconnect(this);
             disconnect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
             m_server.handleConnection(socket);
@@ -419,12 +422,19 @@ void WifiJam::serve(QTcpSocket *socket)
 
 void WifiJam::welcome(QWebSocket *socket)
 {
-    if (m_state != Hosting || m_members.size() >= kMaxMembers) {
+    // those still to say hello count too, and get a few seconds to
+    const auto open = findChildren<QWebSocket *>(Qt::FindDirectChildrenOnly).size();
+    if (m_state != Hosting || open >= kMaxMembers) {
         socket->close();
         socket->deleteLater();
         return;
     }
     socket->setParent(this);
+    QTimer::singleShot(5'000, socket, [this, socket] {
+        if (std::none_of(m_members.cbegin(), m_members.cend(), [&](const Member &m) { return m.socket == socket; })) {
+            socket->abort();
+        }
+    });
     socket->setMaxAllowedIncomingMessageSize(kMaxMessage);
     connect(socket, &QWebSocket::textMessageReceived, this,
             [this, socket](const QString &text) { guestMessage(socket, text); });
@@ -441,7 +451,7 @@ void WifiJam::guestMessage(QWebSocket *socket, const QString &text)
     const QString type = message.value(QLatin1StringView("t")).toString();
     const auto member = std::find_if(m_members.begin(), m_members.end(), [&](const Member &m) { return m.socket == socket; });
     if (type == QLatin1StringView("hello")) {
-        if (member != m_members.end()) {
+        if (member != m_members.end() || m_members.size() >= kMaxMembers) {
             return;
         }
         QString id = clipped(message.value(QLatin1StringView("id")).toString(), 64);

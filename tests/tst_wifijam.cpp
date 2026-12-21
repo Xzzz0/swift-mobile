@@ -11,7 +11,9 @@
 #include "spotify/SpotifySession.h"
 
 #include <QNetworkAccessManager>
+#include <QSignalSpy>
 #include <QTcpServer>
+#include <QWebSocket>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -206,6 +208,27 @@ private slots:
                     << "playing" << host.jam.isPlaying();
         });
         QTest::qWait(seconds * 1000);
+    }
+
+    void aWebPageCannotJoinAndSilentOnesAreDropped()
+    {
+        Phone host({});
+        QTRY_VERIFY(host.jellyfin.isConnected());
+        host.jam.host(true);
+        const QUrl url(QStringLiteral("ws://127.0.0.1:%1/ws").arg(host.jam.port()));
+        // as a browser does: with where the page comes from
+        QWebSocket page(QStringLiteral("http://evil.example"));
+        QSignalSpy pageGone(&page, &QWebSocket::disconnected);
+        page.open(url);
+        QTRY_VERIFY(pageGone.count() > 0 || page.state() == QAbstractSocket::UnconnectedState);
+        QCOMPARE(host.jam.members().size(), 1);
+        // one that never says hello is let go
+        QWebSocket silent;
+        QSignalSpy silentGone(&silent, &QWebSocket::disconnected);
+        silent.open(url);
+        QTRY_COMPARE(silent.state(), QAbstractSocket::ConnectedState);
+        QTRY_VERIFY_WITH_TIMEOUT(silentGone.count() > 0, 8'000);
+        QCOMPARE(host.jam.members().size(), 1);
     }
 
     void nothingThereIsUnreachable()
