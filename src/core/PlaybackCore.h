@@ -94,6 +94,11 @@ public:
         return false;
     }
 
+    /// plays `uri` on this core's own spotify connect device, which becomes
+    /// the account's active one (a spotify jam plays there). the song arrives
+    /// as remoteTrackStarted. false without such a device
+    virtual bool playOnOwnDevice(const QString & /*uri*/, int /*positionMs*/, bool /*playing*/) { return false; }
+
     virtual void setSpectrumEnabled(bool enabled) = 0;
     /// copies up to `capacity` band levels, 0...1; returns how many
     virtual int spectrumLevels(float *out, int capacity) const = 0;

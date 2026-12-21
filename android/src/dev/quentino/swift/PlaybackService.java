@@ -179,6 +179,16 @@ public class PlaybackService extends Service {
     }
 
     /** as the home button does, so the music plays on */
+    /** android's share sheet, for a link to send by messenger or mail */
+    static void shareText(Activity activity, String text) {
+        main.post(() -> {
+            final Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, text);
+            activity.startActivity(Intent.createChooser(send, null));
+        });
+    }
+
     static void moveToBack(Activity activity) {
         main.post(() -> activity.moveTaskToBack(true));
     }

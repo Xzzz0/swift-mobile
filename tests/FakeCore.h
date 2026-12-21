@@ -166,6 +166,16 @@ public:
         return remote;
     }
 
+    /// has a connect device of its own to play on
+    bool ownDevice = false;
+    bool playOnOwnDevice(const QString &uri, int positionMs, bool playing) override
+    {
+        if (ownDevice) {
+            log << QStringLiteral("device %1 at %2 %3").arg(uri, QString::number(positionMs), playing ? u"playing" : u"paused");
+        }
+        return ownDevice;
+    }
+
     bool skipRemote(bool forward) override
     {
         if (remote) {

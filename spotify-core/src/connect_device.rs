@@ -255,6 +255,30 @@ impl SpotifyCore {
             .is_some_and(|result| result.is_ok())
     }
 
+    /// plays `uri` from `position_ms` on swift's own connect device, which
+    /// becomes the account's active one even with no phone in charge: so a
+    /// spotify jam can play on it. false without a device
+    pub fn play_on_own_device(&self, uri: &str, position_ms: u32, playing: bool) -> bool {
+        let Ok(state) = self.lock_state() else {
+            return false;
+        };
+        let Some(device) = state.connect.as_ref() else {
+            return false;
+        };
+        let request = LoadRequest::from_tracks(
+            vec![uri.to_owned()],
+            LoadRequestOptions {
+                start_playing: playing,
+                seek_to: position_ms,
+                context_options: None,
+                playing_track: Some(PlayingTrack::Index(0)),
+            },
+        );
+        // ignored when it is active already; load is ignored when it is not
+        let _ = device.spirc.activate();
+        device.spirc.load(request).is_ok()
+    }
+
     /// the app's volume, kept with the device so a phone starts where it is
     pub(crate) fn apply_connect_volume(&self, state: &MutexGuard<'_, SpotifyState>, volume: f32) {
         if self.connect_in_charge()

@@ -557,6 +557,11 @@ void PlaybackController::playAt(const Song &song, int positionMs)
     startPlayback(song, true, false, 0, quint32(std::max(positionMs, 0)));
 }
 
+bool PlaybackController::playOnOwnDevice(const Song &song, int positionMs, bool playing)
+{
+    return !song.playsAsFile() && m_core->playOnOwnDevice(song.uri, std::max(positionMs, 0), playing);
+}
+
 void PlaybackController::playLoadingTest()
 {
     Song song;

@@ -61,6 +61,13 @@ class WifiJam : public QObject {
     /// jams on the wi-fi: {name, address, members, everyoneHears}
     Q_PROPERTY(QVariantList found READ found NOTIFY foundChanged FINAL)
     Q_PROPERTY(bool searching READ searching NOTIFY foundChanged FINAL)
+    /// people in spotify's own app can join through a spotify jam on this
+    /// phone: for a host with spotify
+    Q_PROPERTY(bool canBridge READ canBridge NOTIFY changed FINAL)
+    Q_PROPERTY(bool bridged READ isBridged NOTIFY changed FINAL)
+    /// the spotify jam's link once it is open, for its qr code and to share
+    Q_PROPERTY(QString bridgeLink READ bridgeLink NOTIFY changed FINAL)
+    Q_PROPERTY(QString bridgeError READ bridgeError NOTIFY changed FINAL)
 
 public:
     enum State { Off, Joining, Joined, Hosting };
@@ -94,6 +101,10 @@ public:
     void setGuestsControl(bool on);
     QVariantList found() const { return m_found; }
     bool searching() const { return m_searchTimer.isActive(); }
+    bool canBridge() const;
+    bool isBridged() const { return m_bridge; }
+    QString bridgeLink() const;
+    QString bridgeError() const;
 
     /// looks for jams on the wi-fi for a few seconds
     Q_INVOKABLE void search();
@@ -107,6 +118,9 @@ public:
     Q_INVOKABLE void toggle() { command(QStringLiteral("toggle"), 0); }
     Q_INVOKABLE void next() { command(QStringLiteral("next"), 0); }
     Q_INVOKABLE void previous() { command(QStringLiteral("previous"), 0); }
+    /// opens a spotify jam that plays this jam, for spotify's app to join
+    Q_INVOKABLE void openBridge();
+    Q_INVOKABLE void closeBridge();
     /// the host's say over one guest
     Q_INVOKABLE void setRights(const QString &memberId, bool canAdd, bool canControl);
 
@@ -167,6 +181,12 @@ private:
     void follow();
     QCoro::Task<> resolve(Entry entry);
     void stopAll();
+    // the bridge to a spotify jam
+    void followDevice(const Entry &entry, const Song &song, qint64 at);
+    void feedDevice();
+    void takeFromSpotify();
+    QString resolvedUri(int index) const;
+    QList<Member> spotifyAppMembers() const;
 
     SpotifySession *m_session;
     PlaybackController *m_player;
@@ -197,6 +217,27 @@ private:
     /// own choosing is not taken away again
     QString m_applied;
     bool m_applying = false;
+
+    /// the host's songs play on the own spotify device, in a spotify jam
+    bool m_bridge = false;
+    bool m_bridgeSeen = false;
+    bool m_bridgeAsked = false;
+    bool m_wasOnDevice = false;
+    /// the jam's clock as the device was last set to it
+    int m_clockRev = 0;
+    int m_deviceRev = -1;
+    QString m_bridgeError;
+    /// what the device was told last, so its changes from spotify's app
+    /// are told apart from the jam's own
+    QElapsedTimer m_lastDeviceCommand;
+    /// songs in the spotify jam's queue, in order, as far as swift knows:
+    /// passed on from here, or added in spotify's app
+    struct Queued {
+        QString uri;
+        qint64 since;
+    };
+    QList<Queued> m_deviceQueue;
+    QSet<QString> m_fed;
 
     QTcpServer m_http;
     QWebSocketServer m_server {QStringLiteral("swift-jam"), QWebSocketServer::NonSecureMode};

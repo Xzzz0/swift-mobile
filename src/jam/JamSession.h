@@ -139,6 +139,12 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void clearError();
 
+    /// what was queued in the jam (by anyone, in spotify's app too) and is
+    /// still to come, in order; not what the player would go on with by itself
+    QStringList queuedUris() const { return m_queuedUris; }
+    /// adds to the jam's queue without telling the person (a wi-fi jam's own
+    /// songs, passed on)
+    void queueQuietly(const Song &song);
     /// the jam's code in a link, a uri or alone
     static QString codeFrom(const QString &linkOrCode);
 
@@ -194,6 +200,9 @@ private:
     Song m_nowPlaying;
     QString m_nowPlayingUri;
     QStringList m_upNextUris;
+    QStringList m_queuedUris;
+    QString m_activeDeviceSeen;
+    QString m_loggedHost;
     bool m_paused = false;
     /// songs already looked up, by uri: the jam is asked after every few
     /// seconds and mostly plays the same ones

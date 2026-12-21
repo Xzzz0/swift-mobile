@@ -61,6 +61,7 @@ public:
     quint32 liveOutputRate() const override;
     bool skipRemote(bool forward) override;
     bool playOnRemote(const QStringList &uris, int index, bool shuffle, bool repeat, bool repeatTrack) override;
+    bool playOnOwnDevice(const QString &uri, int positionMs, bool playing) override;
 
     /// lists this core as a spotify connect device from its next connection.
     /// off when soloist, which is one already, plays the songs

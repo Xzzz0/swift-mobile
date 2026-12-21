@@ -2,6 +2,7 @@
 
 #include "cast/TvCast.h"
 #include "core/Async.h"
+#include "jam/JamSession.h"
 #include "jellyfin/JellyfinClient.h"
 #include "library/LibraryStore.h"
 #include "playback/PlaybackController.h"
@@ -34,6 +35,8 @@ constexpr qint64 kDriftMs = 2'500;
 constexpr int kMaxQueue = 500;
 constexpr int kMaxMembers = 32;
 constexpr qint64 kMaxMessage = 256 * 1024;
+/// who added a song in spotify's own app, through the bridge
+constexpr auto kSpotifyApp = QLatin1StringView("spotify-app");
 
 QString compact(const QJsonObject &object)
 {
@@ -223,11 +226,11 @@ QPair<bool, bool> WifiJam::rights(const QString &memberId) const
 QVariantList WifiJam::members() const
 {
     QVariantList list;
-    for (const Member &member : m_members) {
+    for (const Member &member : m_members + spotifyAppMembers()) {
         list.append(QVariantMap {{QStringLiteral("id"), member.id},
                                  {QStringLiteral("name"), member.name},
                                  {QStringLiteral("service"), member.service},
-                                 {QStringLiteral("isHost"), &member == &m_members.first()},
+                                 {QStringLiteral("isHost"), member.id == m_members.first().id},
                                  {QStringLiteral("isMe"), member.id == m_ownId},
                                  {QStringLiteral("canAdd"), member.canAdd},
                                  {QStringLiteral("canControl"), member.canControl}});
@@ -241,7 +244,7 @@ QVariantList WifiJam::queue() const
     QString byName;
     for (int index = std::max(m_index, 0); index < m_queue.size(); ++index) {
         const Entry &entry = m_queue.at(index);
-        byName.clear();
+        byName = entry.by == kSpotifyApp ? tr("Spotify") : QString();
         for (const Member &member : m_members) {
             if (member.id == entry.by) {
                 byName = member.name;
@@ -542,6 +545,7 @@ void WifiJam::setClock(bool playing, qint64 positionMs)
 {
     m_playing = playing;
     m_basePosition = positionMs;
+    ++m_clockRev;
     m_since = m_clock.elapsed();
     m_end.stop();
     if (m_state == Hosting || m_state == Off) {
@@ -562,7 +566,7 @@ qint64 WifiJam::position() const
 QJsonObject WifiJam::stateMessage() const
 {
     QJsonArray members;
-    for (const Member &member : m_members) {
+    for (const Member &member : m_members + spotifyAppMembers()) {
         members.append(QJsonObject {{"id", member.id},
                                     {"name", member.name},
                                     {"service", member.service},
@@ -685,6 +689,7 @@ void WifiJam::leave()
         return;
     }
     const bool hosting = m_state == Hosting;
+    closeBridge();
     stopAll();
     if (hosting) {
         const QString bye = compact({{"t", "end"}});
@@ -758,6 +763,9 @@ bool WifiJam::steer(const QString &action, int positionMs)
 void WifiJam::follow()
 {
     const bool follows = m_state == Hosting || (m_state == Joined && m_everyone);
+    if (m_bridge) {
+        feedDevice();
+    }
     if (!follows || m_index < 0 || m_index >= m_queue.size()) {
         return;
     }
@@ -774,7 +782,9 @@ void WifiJam::follow()
     const bool onIt = current.uri == song.uri && song.isValid();
     const qint64 at = position();
     m_applying = true;
-    if (!song.isValid()) {
+    if (m_bridge && m_state == Hosting) {
+        followDevice(entry, song, at);
+    } else if (!song.isValid()) {
         // not in this person's music: silence until the next song
         if (m_applied != entry.key && m_player->isPlaying()) {
             m_player->pause();
@@ -804,6 +814,289 @@ void WifiJam::follow()
         }
     }
     m_applying = false;
+}
+
+// --- the bridge to spotify's app ----------------------------------------------------
+//
+// the host's songs play on swift's own spotify connect device, and a spotify
+// jam is opened on it: who has spotify's app joins that with its link. what
+// they add lands in the device's queue and is taken into this jam; this jam's
+// songs are passed into that queue, so both list the same. the device's own
+// moves (pause, skip, seek in spotify's app) are taken as the jam's.
+
+bool WifiJam::canBridge() const
+{
+    JamSession *jam = JamSession::instance();
+    return m_state == Hosting && ownService() == QLatin1StringView("spotify") && jam && jam->isAvailable();
+}
+
+QString WifiJam::bridgeLink() const
+{
+    JamSession *jam = JamSession::instance();
+    return m_bridge && jam ? jam->inviteLink() : QString();
+}
+
+QString WifiJam::bridgeError() const
+{
+    JamSession *jam = JamSession::instance();
+    return !m_bridgeError.isEmpty() ? m_bridgeError : m_bridge && jam ? jam->error() : QString();
+}
+
+void WifiJam::openBridge()
+{
+    JamSession *jam = JamSession::instance();
+    if (m_bridge || !canBridge()) {
+        return;
+    }
+    qCInfo(lcWifiJam) << "opening the jam to spotify's app";
+    m_bridge = true;
+    m_bridgeSeen = false;
+    m_bridgeAsked = false;
+    m_bridgeError.clear();
+    m_deviceQueue.clear();
+    m_fed.clear();
+    // the own player goes over to the own device
+    m_applied.clear();
+    connect(jam, &JamSession::changed, this, [this, jam] {
+        // ended in spotify's app, or by spotify
+        if (m_bridgeSeen && !jam->isActive() && !jam->isBusy()) {
+            qCInfo(lcWifiJam) << "the spotify jam ended";
+            closeBridge();
+            return;
+        }
+        m_bridgeSeen = m_bridgeSeen || jam->isActive();
+        broadcast();
+    });
+    connect(jam, &JamSession::errorChanged, this, &WifiJam::changed);
+    connect(jam, &JamSession::playerChanged, this, &WifiJam::takeFromSpotify);
+    jam->setWatching(true);
+    if (m_index < 0) {
+        m_bridgeError = tr("Add a song first: the Spotify jam starts with it.");
+    }
+    broadcast();
+}
+
+void WifiJam::closeBridge()
+{
+    if (!m_bridge) {
+        return;
+    }
+    qCInfo(lcWifiJam) << "closing the jam to spotify's app";
+    m_bridge = false;
+    m_bridgeError.clear();
+    if (JamSession *jam = JamSession::instance()) {
+        jam->disconnect(this);
+        jam->setWatching(false);
+        if (jam->isActive() && jam->isOwner()) {
+            jam->leave();
+        }
+    }
+    m_deviceQueue.clear();
+    m_fed.clear();
+    // back to the phone's own player
+    m_applied.clear();
+    if (m_state == Hosting) {
+        broadcast();
+    } else {
+        emit changed();
+    }
+}
+
+QString WifiJam::resolvedUri(int index) const
+{
+    if (index < 0 || index >= m_queue.size()) {
+        return {};
+    }
+    return m_resolved.value(m_queue.at(index).key).uri;
+}
+
+QList<WifiJam::Member> WifiJam::spotifyAppMembers() const
+{
+    QList<Member> list;
+    JamSession *jam = JamSession::instance();
+    if (!m_bridge || !jam || !jam->isActive()) {
+        return list;
+    }
+    JamMemberModel *model = jam->members();
+    for (int row = 0; row < model->rowCount(); ++row) {
+        const QModelIndex index = model->index(row);
+        if (!model->data(index, JamMemberModel::IsCurrentUserRole).toBool()) {
+            const QString name = model->data(index, JamMemberModel::NameRole).toString();
+            list.append(Member {kSpotifyApp + QLatin1Char(':') + name, name, kSpotifyApp, true, true, nullptr});
+        }
+    }
+    return list;
+}
+
+void WifiJam::followDevice(const Entry &entry, const Song &song, qint64 at)
+{
+    const Song current = m_player->currentSong();
+    const bool onDevice = m_player->isRemote();
+    const bool onIt = song.isValid() && onDevice && current.uri == song.uri;
+    // what the device does a moment after being told is the telling's echo
+    const bool settled = !m_lastDeviceCommand.isValid() || m_lastDeviceCommand.elapsed() > 2'500;
+    const qint64 live = m_player->livePositionMs();
+    if (onDevice != m_wasOnDevice) {
+        m_wasOnDevice = onDevice;
+        qCInfo(lcWifiJam) << (onDevice ? "the own spotify device plays" : "the own spotify device stopped");
+    }
+
+    if (m_applied != entry.key) {
+        m_applied = entry.key;
+        m_deviceRev = m_clockRev;
+        m_lastDeviceCommand.start();
+        if (!song.isValid()) {
+            // not on spotify: the spotify jam waits until the next song
+            if (m_player->isPlaying()) {
+                m_player->pause();
+            }
+            return;
+        }
+        if (onIt) {
+            // the device went on to it by itself
+            if (m_player->isPlaying() != m_playing) {
+                m_playing ? m_player->resume() : m_player->pause();
+            }
+            if (std::abs(live - at) > kDriftMs) {
+                m_player->seek(int(at));
+            }
+            return;
+        }
+        // in the spotify jam's queue already: skipped to, so it plays once
+        const auto queued = std::find_if(m_deviceQueue.cbegin(), m_deviceQueue.cend(),
+                                         [&](const Queued &item) { return item.uri == song.uri; });
+        if (onDevice && queued != m_deviceQueue.cend()) {
+            const auto skips = int(queued - m_deviceQueue.cbegin()) + 1;
+            m_deviceQueue.remove(0, skips);
+            for (int skip = 0; skip < skips; ++skip) {
+                m_player->skipForward();
+            }
+            return;
+        }
+        if (!m_player->playOnOwnDevice(song, int(at), m_playing)) {
+            m_bridgeError = tr("Swift can't be a Spotify device on this phone right now, so the Spotify jam has "
+                               "nowhere to play.");
+            emit changed();
+            return;
+        }
+        if (!m_bridgeAsked) {
+            // once the device plays, it is where the account plays: the
+            // spotify jam opens there
+            m_bridgeAsked = true;
+            m_bridgeError.clear();
+            QTimer::singleShot(2'500, this, [this] {
+                JamSession *jam = JamSession::instance();
+                if (m_bridge && jam && !jam->isActive()) {
+                    jam->start();
+                }
+            });
+        }
+        return;
+    }
+    if (!song.isValid() || !onDevice || m_player->isLoading()) {
+        return;
+    }
+    if (!onIt) {
+        // spotify's app moved the device on to the jam's next song: a skip
+        if (settled && m_index + 1 < m_queue.size() && current.uri == resolvedUri(m_index + 1)) {
+            qCInfo(lcWifiJam) << "spotify's app went on to" << current.name;
+            if (!m_deviceQueue.isEmpty() && m_deviceQueue.first().uri == current.uri) {
+                m_deviceQueue.removeFirst();
+            }
+            m_applied = m_queue.at(m_index + 1).key;
+            QTimer::singleShot(0, this, &WifiJam::advance);
+        }
+        return;
+    }
+    if (m_deviceRev != m_clockRev) {
+        // the jam moved: the device goes along
+        m_deviceRev = m_clockRev;
+        m_lastDeviceCommand.start();
+        if (m_player->isPlaying() != m_playing) {
+            m_playing ? m_player->resume() : m_player->pause();
+        }
+        if (std::abs(live - at) > kDriftMs) {
+            m_player->seek(int(at));
+        }
+    } else if (settled && (m_player->isPlaying() != m_playing || (m_playing && std::abs(live - at) > kDriftMs))) {
+        // the device moved, in spotify's app: the jam goes along
+        qCInfo(lcWifiJam) << "spotify's app set the jam to" << (m_player->isPlaying() ? "playing" : "paused") << "at"
+                          << live;
+        setClock(m_player->isPlaying(), live);
+        m_deviceRev = m_clockRev;
+        QTimer::singleShot(0, this, &WifiJam::broadcast);
+    }
+}
+
+void WifiJam::feedDevice()
+{
+    JamSession *jam = JamSession::instance();
+    if (!jam || !jam->isActive() || !jam->isOwner()) {
+        return;
+    }
+    // one a second, so they reach the spotify jam in order
+    for (int index = m_index + 1; index < m_queue.size(); ++index) {
+        const Entry &entry = m_queue.at(index);
+        if (m_fed.contains(entry.key)) {
+            continue;
+        }
+        if (!m_resolved.contains(entry.key)) {
+            if (!m_resolving.contains(entry.key)) {
+                m_resolving.insert(entry.key);
+                detach(resolve(entry));
+            }
+            return;
+        }
+        m_fed.insert(entry.key);
+        const Song song = m_resolved.value(entry.key);
+        if (song.isValid()) {
+            jam->queueQuietly(song);
+            m_deviceQueue.append(Queued {song.uri, m_clock.elapsed()});
+            return;
+        }
+    }
+}
+
+void WifiJam::takeFromSpotify()
+{
+    JamSession *jam = JamSession::instance();
+    if (!m_bridge || !jam || m_state != Hosting) {
+        return;
+    }
+    QStringList rest = jam->queuedUris();
+    // passed on a while ago and no longer queued: the device played it
+    const qint64 now = m_clock.elapsed();
+    QList<Queued> kept;
+    for (const Queued &item : std::as_const(m_deviceQueue)) {
+        const qsizetype at = rest.indexOf(item.uri);
+        if (at >= 0) {
+            rest.removeAt(at);
+            kept.append(item);
+        } else if (now - item.since < 10'000) {
+            // spotify does not show it yet
+            kept.append(item);
+        }
+    }
+    m_deviceQueue = kept;
+    // the rest was added in spotify's app
+    SongListModel *upNext = jam->upNext();
+    for (const QString &uri : std::as_const(rest)) {
+        for (int row = 0; row < upNext->rowCount(); ++row) {
+            const Song song = upNext->at(row);
+            if (song.uri != uri) {
+                continue;
+            }
+            const qsizetype before = m_queue.size();
+            addEntry(song, QStringLiteral("spotify"), {}, kSpotifyApp);
+            if (m_queue.size() > before) {
+                qCInfo(lcWifiJam) << "spotify's app added" << song.name;
+                m_resolved.insert(m_queue.last().key, song);
+                m_fed.insert(m_queue.last().key);
+                m_deviceQueue.append(Queued {uri, now});
+            }
+            break;
+        }
+    }
 }
 
 QCoro::Task<> WifiJam::resolve(Entry entry)

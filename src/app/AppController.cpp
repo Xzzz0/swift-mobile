@@ -415,6 +415,18 @@ void AppController::openUrl(const QString &url) const
     QDesktopServices::openUrl(QUrl(url));
 }
 
+void AppController::shareText(const QString &text) const
+{
+#ifdef Q_OS_ANDROID
+    QJniObject::callStaticMethod<void>("dev/quentino/swift/PlaybackService", "shareText",
+                                       "(Landroid/app/Activity;Ljava/lang/String;)V",
+                                       QNativeInterface::QAndroidApplication::context().object(),
+                                       QJniObject::fromString(text).object<jstring>());
+#else
+    copyToClipboard(text);
+#endif
+}
+
 void AppController::moveToBackground() const
 {
 #ifdef Q_OS_ANDROID

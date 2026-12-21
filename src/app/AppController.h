@@ -103,6 +103,8 @@ public:
     Q_INVOKABLE void trimMemory();
     Q_INVOKABLE void copyToClipboard(const QString &text) const;
     Q_INVOKABLE void openUrl(const QString &url) const;
+    /// the system's share sheet on a phone; elsewhere it is copied
+    Q_INVOKABLE void shareText(const QString &text) const;
     Q_INVOKABLE void setNativeTitleBar(QObject *target, bool enabled) const;
     /// android: as the home button, so the music plays on
     Q_INVOKABLE void moveToBackground() const;

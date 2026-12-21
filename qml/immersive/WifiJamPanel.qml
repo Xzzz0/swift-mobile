@@ -373,6 +373,70 @@ Item {
                 }
             }
 
+            // spotify's own app joins through a spotify jam on this phone
+            Column {
+                objectName: "wifiJamBridge"
+                width: parent.width
+                spacing: 8
+                visible: WifiJam.canBridge || WifiJam.bridged
+
+                Caption {
+                    text: qsTr("Spotify App")
+                }
+                StyledText {
+                    width: parent.width
+                    visible: !WifiJam.bridged
+                    wrapMode: Text.Wrap
+                    color: root.secondaryText
+                    text: qsTr("Friends without Swift can join from Spotify's own app. This jam then also plays as a Spotify jam on this phone. While a song that isn't on Spotify plays, the Spotify jam waits.")
+                }
+                PanelButton {
+                    objectName: "wifiJamOpenBridge"
+                    visible: !WifiJam.bridged
+                    variant: TextButton.Tonal
+                    symbol: "qr_code_2"
+                    text: qsTr("Let Spotify App Join")
+                    onClicked: WifiJam.openBridge()
+                }
+                QrCode {
+                    objectName: "wifiJamQr"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.min(parent.width, 240)
+                    height: width
+                    visible: WifiJam.bridgeLink.length > 0
+                    text: WifiJam.bridgeLink
+                }
+                StyledText {
+                    width: parent.width
+                    visible: WifiJam.bridged
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: Text.AlignHCenter
+                    color: root.secondaryText
+                    text: WifiJam.bridgeError.length > 0 ? WifiJam.bridgeError
+                        : WifiJam.bridgeLink.length > 0 ? qsTr("Scan it with a phone's camera, or send the link.")
+                                                        : qsTr("Opening the Spotify jam…")
+                }
+                Flow {
+                    width: parent.width
+                    spacing: 8
+                    visible: WifiJam.bridged
+
+                    PanelButton {
+                        variant: TextButton.Tonal
+                        symbol: "share"
+                        text: qsTr("Share Link")
+                        enabled: WifiJam.bridgeLink.length > 0
+                        onClicked: App.shareText(WifiJam.bridgeLink)
+                    }
+                    PanelButton {
+                        variant: TextButton.Tonal
+                        symbol: "close"
+                        text: qsTr("Stop Spotify Jam")
+                        onClicked: WifiJam.closeBridge()
+                    }
+                }
+            }
+
             // who is in it, and what they may
             Column {
                 width: parent.width
@@ -387,6 +451,7 @@ Item {
                         id: member
                         required property var modelData
                         readonly property bool jellyfin: modelData.service === "jellyfin"
+                        readonly property bool spotifyApp: modelData.service === "spotify-app"
                         width: parent.width
                         height: 44
 
@@ -417,7 +482,7 @@ Item {
                                 font.pixelSize: Appearance.fontSize.smaller
                                 color: root.secondaryText
                                 text: (member.modelData.isHost ? qsTr("Host") + " · " : "")
-                                      + (member.jellyfin ? "Jellyfin" : "Spotify")
+                                      + (member.jellyfin ? "Jellyfin" : member.spotifyApp ? qsTr("Spotify app") : "Spotify")
                             }
                         }
                         // the host's say over each guest: adding songs, steering
@@ -426,7 +491,8 @@ Item {
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 4
-                            visible: WifiJam.isHost && !member.modelData.isHost
+                            // spotify's app has its own say
+                            visible: WifiJam.isHost && !member.modelData.isHost && !member.spotifyApp
 
                             IconButton {
                                 scheme: root.scheme

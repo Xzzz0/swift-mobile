@@ -616,6 +616,29 @@ pub unsafe extern "C" fn swift_core_play_on_remote(
     core.core.play_on_remote(&uris, index, shuffle, repeat, repeat_track)
 }
 
+/// plays `uri` on swift's own connect device, making it the active one;
+/// false without a device.
+///
+/// # Safety
+/// `core` is null or live; `uri` is a nul-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn swift_core_play_on_own_device(
+    core: *const SwiftCore,
+    uri: *const c_char,
+    position_ms: u32,
+    playing: bool,
+) -> bool {
+    // SAFETY: forwarded from the caller.
+    let Some(core) = (unsafe { handle(core) }) else {
+        return false;
+    };
+    // SAFETY: forwarded from the caller.
+    let Ok(uri) = (unsafe { read_str(uri) }) else {
+        return false;
+    };
+    core.core.play_on_own_device(&uri, position_ms, playing)
+}
+
 /// skips within what a phone started; false if no phone is in charge.
 ///
 /// # Safety

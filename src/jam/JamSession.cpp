@@ -320,8 +320,10 @@ void JamSession::adoptSession(const QJsonObject &session)
     m_hostDeviceType = host.value(QStringLiteral("device_type")).toString();
     m_maxMembers = session.value(QStringLiteral("maxMemberCount")).toInt();
     m_paused = session.value(QStringLiteral("is_paused")).toBool(m_paused);
-    if (!m_checked || m_members->count() != int(members.size())) {
-        qCInfo(lcJam).noquote() << "in a jam on" << m_hostDeviceName << "with" << members.size() << "listening";
+    if (!m_checked || m_members->count() != int(members.size()) || m_loggedHost != m_hostDeviceId) {
+        m_loggedHost = m_hostDeviceId;
+        qCInfo(lcJam).noquote() << "in a jam on" << m_hostDeviceName << m_hostDeviceType << m_hostDeviceId << "with"
+                                << members.size() << "listening";
     }
     m_checked = true;
     emit changed();
@@ -343,6 +345,7 @@ void JamSession::forgetSession()
     m_nowPlaying = {};
     m_nowPlayingUri.clear();
     m_upNextUris.clear();
+    m_queuedUris.clear();
     m_upNext->setSongs({});
     emit changed();
     if (hadPlayer) {
@@ -356,18 +359,31 @@ void JamSession::adoptPlayer(const QJsonObject &cluster)
     const QString jamMode = state.value(QStringLiteral("options")).toObject()
                                 .value(QStringLiteral("modes")).toObject()
                                 .value(QStringLiteral("jam")).toString();
-    if (!m_isOwner || jamMode != QLatin1StringView("on")) {
+    const QString active = cluster.value(QStringLiteral("active_device_id")).toString();
+    if (active != m_activeDeviceSeen) {
+        m_activeDeviceSeen = active;
+        qCInfo(lcJam).noquote() << "the account plays on" << active << "(the jam's:" << m_hostDeviceId
+                                << ", jam mode" << jamMode << ")";
+    }
+    // a jam on swift's own device: librespot does not say "jam" in its state
+    const bool onHost = !m_hostDeviceId.isEmpty() && active == m_hostDeviceId;
+    if (!m_isOwner || (jamMode != QLatin1StringView("on") && !onHost)) {
         m_nowPlayingUri.clear();
         m_upNextUris.clear();
+        m_queuedUris.clear();
         return;
     }
     m_nowPlayingUri = state.value(QStringLiteral("track")).toObject().value(QStringLiteral("uri")).toString();
     m_paused = state.value(QStringLiteral("is_paused")).toBool();
     m_upNextUris.clear();
+    m_queuedUris.clear();
     for (const QJsonValue &value : state.value(QStringLiteral("next_tracks")).toArray()) {
         const QString uri = value.toObject().value(QStringLiteral("uri")).toString();
         if (uri.startsWith(QLatin1StringView("spotify:track:"))) {
             m_upNextUris.append(uri);
+            if (value.toObject().value(QStringLiteral("provider")).toString() == QLatin1StringView("queue")) {
+                m_queuedUris.append(uri);
+            }
         }
         if (m_upNextUris.size() >= kUpNextCount) {
             break;
@@ -500,6 +516,18 @@ void JamSession::addSong(const Song &song)
                        {QStringLiteral("provider"), QStringLiteral("queue")}};
     detach(runCommand(QStringLiteral("add_to_queue"), {{QStringLiteral("track"), track}},
                       tr("Couldn't add \"%1\" to the jam.").arg(song.name), song));
+}
+
+void JamSession::queueQuietly(const Song &song)
+{
+    if (!canAdd(song)) {
+        return;
+    }
+    QJsonObject track {{QStringLiteral("uri"), song.uri},
+                       {QStringLiteral("metadata"), QJsonObject {{QStringLiteral("is_queued"), QStringLiteral("true")}}},
+                       {QStringLiteral("provider"), QStringLiteral("queue")}};
+    detach(runCommand(QStringLiteral("add_to_queue"), {{QStringLiteral("track"), track}},
+                      tr("Couldn't add \"%1\" to the jam.").arg(song.name), std::nullopt));
 }
 
 void JamSession::togglePause()

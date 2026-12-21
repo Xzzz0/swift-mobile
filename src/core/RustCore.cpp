@@ -191,6 +191,11 @@ bool RustCore::playOnRemote(const QStringList &uris, int index, bool shuffle, bo
                                          repeatTrack);
 }
 
+bool RustCore::playOnOwnDevice(const QString &uri, int positionMs, bool playing)
+{
+    return swift_core_play_on_own_device(m_core, uri.toUtf8().constData(), uint32_t(std::max(positionMs, 0)), playing);
+}
+
 void RustCore::setConnectDeviceEnabled(bool enabled)
 {
     m_connectDevice = enabled;

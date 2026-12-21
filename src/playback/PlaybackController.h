@@ -153,6 +153,11 @@ public:
     Q_INVOKABLE void playSong(const swift::Song &song);
     /// this one song alone, from this point in it (a wi-fi jam's song)
     void playAt(const Song &song, int positionMs);
+    /// plays `song` on the core's own spotify connect device, which becomes
+    /// the account's active one; it arrives as a remote song. false if it can't
+    bool playOnOwnDevice(const Song &song, int positionMs, bool playing);
+    /// a spotify device (a phone, or the own one) decides what plays here
+    bool isRemote() const { return m_remote; }
     /// while set, toggle, skips and seeks the person makes go here instead:
     /// "toggle", "next", "previous", "seek" (with the point); it answers
     /// whether it took them

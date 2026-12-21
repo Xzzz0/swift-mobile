@@ -119,6 +119,10 @@ void swift_core_set_connect_device(const SwiftCore *core, bool enabled);
  * phone shows them; false if no phone is in charge. */
 bool swift_core_play_on_remote(const SwiftCore *core, const char *uris, uint32_t index,
                                   bool shuffle, bool repeat, bool repeat_track);
+/* plays uri from position_ms on swift's own connect device, which becomes the
+ * account's active one; false without a device. */
+bool swift_core_play_on_own_device(const SwiftCore *core, const char *uri, uint32_t position_ms,
+                                   bool playing);
 /* skips within what a phone started; false if no phone is in charge. */
 bool swift_core_skip_remote(const SwiftCore *core, bool forward);
 
