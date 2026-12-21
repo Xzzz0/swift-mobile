@@ -1011,3 +1011,13 @@ pub unsafe extern "C" fn swift_core_stop_live(core: *const SwiftCore) {
         core.core.stop_live();
     }
 }
+
+/// while a log is recorded, the core says more (its info lines, not only
+/// warnings); on android only, where they go to the system log
+#[unsafe(no_mangle)]
+pub extern "C" fn swift_core_set_verbose_logs(verbose: bool) {
+    #[cfg(target_os = "android")]
+    log::set_max_level(if verbose { log::LevelFilter::Info } else { log::LevelFilter::Warn });
+    #[cfg(not(target_os = "android"))]
+    let _ = verbose;
+}

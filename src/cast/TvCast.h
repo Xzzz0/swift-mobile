@@ -112,7 +112,7 @@ private:
     void readDevice(const QString &address, const QByteArray &body);
     void connectRemote();
     void remoteMessage(const QString &message);
-    void openPage();
+    void openPage(int attempt = 0);
     void wake(const QString &mac);
     void pollUntilOn(int triesLeft);
     void serve(QTcpSocket *socket);
@@ -140,6 +140,8 @@ private:
     bool m_remoteOpen = false;
     QTimer m_askTimer;
     QTimer m_openTimer;
+    /// the television's browser came for the page
+    bool m_pageAsked = false;
     QTcpServer m_http;
     QWebSocketServer m_pageServer {QStringLiteral("swift"), QWebSocketServer::NonSecureMode};
     QList<QWebSocket *> m_pages;

@@ -282,8 +282,11 @@ impl SpotifyCore {
         android_logger::init_once(
             android_logger::Config::default()
                 .with_tag("swift-core")
-                .with_max_level(log::LevelFilter::Warn),
+                .with_max_level(log::LevelFilter::Info),
         );
+        // more only while a log is being recorded (set_verbose_logs)
+        #[cfg(target_os = "android")]
+        log::set_max_level(log::LevelFilter::Warn);
 
         Self {
             state: Mutex::new(SpotifyState::default()),

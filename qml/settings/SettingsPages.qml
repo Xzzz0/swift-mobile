@@ -1194,9 +1194,44 @@ Item {
             }
 
             ContentSection {
-                visible: !App.mobile || about.revealed || Settings.debuggingEnabled
+                // a recording stays findable, so it can be sent
+                visible: !App.mobile || about.revealed || Settings.debuggingEnabled || LogRecorder.recording
                 title: qsTr("Debugging")
                 symbol: "bug_report"
+
+                ConfigSwitch {
+                    objectName: "recordLog"
+                    text: qsTr("Record a log")
+                    checked: LogRecorder.recording
+                    onToggledTo: (checked) => LogRecorder.recording = checked
+                }
+                NoteText {
+                    text: qsTr("Records everything the app does, also after a restart, until it's turned off. Passwords and keys are left out. Turn it on, do what goes wrong, then send the log.")
+                }
+                Flow {
+                    x: 8
+                    width: parent.width - 16
+                    spacing: 8
+                    topPadding: 4
+
+                    TextButton {
+                        objectName: "sendLog"
+                        variant: TextButton.Tonal
+                        symbol: "share"
+                        text: LogRecorder.size > 0
+                              ? qsTr("Send Log (%1 KB)").arg(Math.max(1, Math.round(LogRecorder.size / 1024)))
+                              : qsTr("Send Log")
+                        enabled: LogRecorder.size > 0
+                        onClicked: LogRecorder.share()
+                    }
+                    TextButton {
+                        variant: TextButton.Tonal
+                        symbol: "delete"
+                        text: qsTr("Delete Log")
+                        enabled: LogRecorder.size > 0
+                        onClicked: LogRecorder.clear()
+                    }
+                }
 
                 ConfigSwitch {
                     text: qsTr("Debugging shortcuts")

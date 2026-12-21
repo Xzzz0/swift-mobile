@@ -1,4 +1,10 @@
 {
+  "Record a log": "Записывать журнал",
+  "Records everything the app does, also after a restart, until it's turned off. Passwords and keys are left out. Turn it on, do what goes wrong, then send the log.": "Записывает всё, что делает приложение, и после перезапуска, пока не выключите. Пароли и ключи не попадают в журнал. Включите, повторите ошибку и отправьте журнал.",
+  "Send Log (%1 KB)": "Отправить журнал (%1 КБ)",
+  "Send Log": "Отправить журнал",
+  "Delete Log": "Удалить журнал",
+  "Show Panels": "Показать панели",
   "Spotify App": "Приложение Spotify",
   "Friends without Swift can join from Spotify's own app. This jam then also plays as a Spotify jam on this phone. While a song that isn't on Spotify plays, the Spotify jam waits.": "Друзья без Swift могут присоединиться из приложения Spotify. Тогда этот джем также играет как джем Spotify на этом телефоне. Пока играет песня, которой нет в Spotify, джем Spotify ждёт.",
   "Let Spotify App Join": "Пустить из приложения Spotify",

@@ -18,6 +18,7 @@
 #include "system/SingleInstance.h"
 #include "theme/PlayerStyle.h"
 #include "jam/JamSession.h"
+#include "app/LogRecorder.h"
 #include "jam/WifiJam.h"
 #include "jellyfin/JellyfinClient.h"
 #include "theme/Theme.h"
@@ -331,6 +332,8 @@ int main(int argc, char *argv[])
 #ifdef Q_OS_ANDROID
     AndroidMedia::prepareProcess();
 #endif
+    // first, so a recording still on from the last run catches the start
+    LogRecorder logRecorder(paths::cacheDirectory() + QStringLiteral("/logs"));
 
     // android runs an app once as it is, and has no socket to share
     SingleInstance instance;

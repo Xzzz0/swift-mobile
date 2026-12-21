@@ -189,6 +189,24 @@ public class PlaybackService extends Service {
         });
     }
 
+    /** a file to the share sheet, as an attachment */
+    static void shareFile(Activity activity, String path) {
+        main.post(() -> {
+            try {
+                final android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                        activity, "dev.quentino.swift.logs", new java.io.File(path));
+                final Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_STREAM, uri);
+                send.putExtra(Intent.EXTRA_SUBJECT, "Swift log");
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                activity.startActivity(Intent.createChooser(send, null));
+            } catch (RuntimeException failed) {
+                Log.w(TAG, "could not share " + path + ": " + failed);
+            }
+        });
+    }
+
     static void moveToBack(Activity activity) {
         main.post(() -> activity.moveTaskToBack(true));
     }

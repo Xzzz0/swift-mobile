@@ -14,6 +14,7 @@
 #include "spotify/CredentialStore.h"
 #include "spotify/SpotifySession.h"
 #include "theme/PlayerStyle.h"
+#include "app/LogRecorder.h"
 #include "jam/JamSession.h"
 #include "jam/WifiJam.h"
 #include "theme/Theme.h"
@@ -57,6 +58,7 @@ struct ViewRig {
     ArtworkCache artwork {&network};
     PlayerStyle style {&player, &theme, &artwork};
     JamSession jam {&session};
+    LogRecorder logRecorder {directory.filePath(QStringLiteral("logs"))};
     WifiJam wifiJam {&session, &player, nullptr};
     SpectrumSource spectrum {&core, &player};
     /// asks nobody until a test points it somewhere

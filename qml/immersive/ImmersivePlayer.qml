@@ -19,6 +19,8 @@ FocusScope {
     /// it is opening or closing: the backdrop holds still, which leaves a
     /// phone's gpu the shape alone to draw
     property bool moving: false
+    /// on a phone the panel bar is folded to the panel shown, until tapped
+    property bool switcherOpen: false
 
     readonly property bool lyricsAvailable: Player.loadingLyrics || (Player.hasLyrics && Player.lyrics.count > 0)
     /// the switch's segments, in order; "" is the artwork alone
@@ -291,9 +293,39 @@ FocusScope {
             onClicked: root.closeRequested()
         }
 
+        // on a phone the bar folds to the panel shown: eight glyphs in a row
+        // crowd the top. a tap unfolds it, picking a panel folds it again
+        IconButton {
+            id: switcherFolded
+            objectName: "immersiveSwitcherFolded"
+            anchors.right: parent.right
+            anchors.rightMargin: 16
+            y: switcher.y
+            Reveal.shown: App.mobile && !root.switcherOpen
+            scheme: root.scheme
+            symbol: switcher.segments[Math.max(0, switcher.currentIndex)].symbol
+            size: 42
+            iconSize: 21
+            iconColor: "#141414"
+            colBackground: Qt.rgba(1, 1, 1, 0.92)
+            colBackgroundHover: "white"
+            colRipple: Qt.rgba(0, 0, 0, 0.12)
+            tooltip: qsTr("Show Panels")
+            onClicked: {
+                root.switcherOpen = true
+                switcherFold.restart()
+            }
+        }
+        Timer {
+            id: switcherFold
+            interval: 6000
+            onTriggered: root.switcherOpen = false
+        }
+
         SegmentedControl {
             id: switcher
             objectName: "immersiveSwitcher"
+            Reveal.shown: !App.mobile || root.switcherOpen
             anchors.right: parent.right
             anchors.rightMargin: App.mobile ? 16 : 24
             y: Math.max(18, (root.insetRight ? root.titleBarInset : 0) + 6)
@@ -323,12 +355,13 @@ FocusScope {
                 if (next !== "lyrics" || root.lyricsAvailable) {
                     root.swapPanel(next, true)
                 }
+                root.switcherOpen = false
             }
         }
 
         LoadingSpinner {
-            anchors.horizontalCenter: switcher.horizontalCenter
-            anchors.bottom: switcher.top
+            anchors.horizontalCenter: switcher.visible ? switcher.horizontalCenter : switcherFolded.horizontalCenter
+            anchors.bottom: switcher.visible ? switcher.top : switcherFolded.top
             anchors.bottomMargin: 2
             width: 12
             height: 12

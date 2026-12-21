@@ -38,6 +38,8 @@ constexpr int kPumpMs = 25;
 constexpr qsizetype kChunkFloats = 9'600;
 /// how long a television gets to show its page
 constexpr int kOpenMs = 25'000;
+/// how long a way of opening the browser gets before the next is tried
+constexpr int kNextWayMs = 7'000;
 /// a remote channel with no answer this long is waiting for the person
 constexpr int kAskMs = 1'500;
 // awake a samsung answers as both; asleep (standby) only as a dial receiver
@@ -512,20 +514,40 @@ void TvCast::pollUntilOn(int triesLeft)
     });
 }
 
-void TvCast::openPage()
+void TvCast::openPage(int attempt)
 {
     const QString url = pageUrl();
-    // the browser, opened at the page: as samsung's own apps do it
+    // the browser, opened at the page: as samsung's own apps do it. newer
+    // televisions have another browser ("samsung internet", an app of its
+    // own number), tried when the first did not come for the page
+    struct Way {
+        const char *app;
+        const char *action;
+    };
+    static constexpr Way kWays[] = {{"org.tizen.browser", "NATIVE_LAUNCH"},
+                                    {"3201907018807", "NATIVE_LAUNCH"},
+                                    {"3201907018807", "DEEP_LINK"}};
+    const Way way = kWays[attempt];
     const QJsonObject launch {{"method", "ms.channel.emit"},
                               {"params", QJsonObject {{"event", "ed.apps.launch"}, {"to", "host"},
-                                                      {"data", QJsonObject {{"appId", "org.tizen.browser"},
-                                                                            {"action_type", "NATIVE_LAUNCH"},
+                                                      {"data", QJsonObject {{"appId", way.app},
+                                                                            {"action_type", way.action},
                                                                             {"metaTag", url}}}}}};
     m_remote.sendTextMessage(QString::fromUtf8(QJsonDocument(launch).toJson(QJsonDocument::Compact)));
-    qCInfo(lcCast) << "asked the television to open" << url;
-    if (m_pages.isEmpty()) {
-        enter(Opening);
-        m_openTimer.start();
+    qCInfo(lcCast) << "asked the television to open" << url << "with" << way.app << way.action;
+    if (attempt == 0) {
+        m_pageAsked = false;
+        if (m_pages.isEmpty()) {
+            enter(Opening);
+            m_openTimer.start();
+        }
+    }
+    if (attempt + 1 < int(std::size(kWays))) {
+        QTimer::singleShot(kNextWayMs, this, [this, attempt, address = m_address] {
+            if (address == m_address && m_state == Opening && !m_pageAsked && m_pages.isEmpty()) {
+                openPage(attempt + 1);
+            }
+        });
     }
 }
 
@@ -587,6 +609,7 @@ void TvCast::serve(QTcpSocket *socket)
         }
         const QList<QByteArray> request = head.left(head.indexOf("\r\n")).split(' ');
         qCInfo(lcCast) << "asked by" << socket->peerAddress().toString() << request.value(0) << request.value(1).left(40);
+        m_pageAsked = true;
         // anything else on the wi-fi is shown nothing: only the address the
         // television was given leads in
         const QByteArray prefix = '/' + m_secret.toLatin1() + '/';

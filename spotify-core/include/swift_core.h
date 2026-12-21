@@ -123,6 +123,8 @@ bool swift_core_play_on_remote(const SwiftCore *core, const char *uris, uint32_t
  * account's active one; false without a device. */
 bool swift_core_play_on_own_device(const SwiftCore *core, const char *uri, uint32_t position_ms,
                                    bool playing);
+/* while a log is recorded the core says more; android only. */
+void swift_core_set_verbose_logs(bool verbose);
 /* skips within what a phone started; false if no phone is in charge. */
 bool swift_core_skip_remote(const SwiftCore *core, bool forward);
 
