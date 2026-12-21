@@ -15,6 +15,7 @@
 #include "spotify/SpotifySession.h"
 #include "theme/PlayerStyle.h"
 #include "app/LogRecorder.h"
+#include "core/SpotifyAppCore.h"
 #include "jam/JamSession.h"
 #include "jam/WifiJam.h"
 #include "theme/Theme.h"
@@ -47,6 +48,8 @@ struct ViewRig {
     MemoryCredentialStore credentials;
     QNetworkAccessManager network;
     FakeCore core;
+    /// no spotify app here: its switch stays hidden
+    SpotifyAppCore spotifyApp {&core, nullptr, {}};
     SpotifySession session {&core, &credentials, &network, &errors};
     JellyfinClient jellyfin {&credentials, &network, &settings, &errors};
     PlaybackController player {&core, &session, &settings, &errors};

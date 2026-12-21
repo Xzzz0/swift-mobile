@@ -10,8 +10,11 @@ Item {
 
     property string message
     property int serial: 0
+    /// a way out of the error, shown as a button when set
+    property string actionText
     readonly property bool shown: message.length > 0
     signal dismissed()
+    signal actionClicked()
 
     implicitWidth: Math.min(560, row.implicitWidth + 32)
     implicitHeight: row.implicitHeight + 24
@@ -69,6 +72,13 @@ Item {
             selectedTextColor: Appearance.colors.onError
             font.family: Appearance.fontFamily
             font.pixelSize: Appearance.fontSize.small
+        }
+
+        TextButton {
+            visible: root.actionText.length > 0
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.actionText
+            onClicked: root.actionClicked()
         }
 
         IconButton {

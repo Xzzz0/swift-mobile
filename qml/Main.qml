@@ -455,6 +455,13 @@ ApplicationWindow {
                 message: qsTranslate("Errors", Errors.message)
                 serial: Errors.serial
                 onDismissed: Errors.clear()
+                // an account spotify gives no keys plays through the spotify app instead
+                actionText: SpotifyApp.available && !SpotifyApp.enabled && Errors.message.indexOf("no keys") >= 0
+                            ? qsTr("Use Spotify app") : ""
+                onActionClicked: {
+                    SpotifyApp.enabled = true
+                    Errors.clear()
+                }
             }
 
             // the page fades out toward the bar, rather than showing in pieces

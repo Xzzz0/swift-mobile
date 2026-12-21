@@ -8,6 +8,7 @@
 #include "artwork/ArtworkCache.h"
 #include "audio/AudioShaping.h"
 #include "core/RustCore.h"
+#include "core/SpotifyAppCore.h"
 #include "library/LibraryStore.h"
 #include "library/LocalLibrary.h"
 #include "playback/Lyrics.h"
@@ -42,6 +43,7 @@
 #endif
 #ifdef Q_OS_ANDROID
 #include "system/android/AndroidMedia.h"
+#include "system/android/SpotifyAppBridge.h"
 #endif
 #include "update/Updater.h"
 #include "cast/TvCast.h"
@@ -367,13 +369,27 @@ int main(int argc, char *argv[])
     if (auto soloist = SoloistCore::detect()) {
         soloistCore = std::make_unique<SoloistCore>(&rustCore, std::move(*soloist));
     }
-    PlaybackCore &core = soloistCore ? static_cast<PlaybackCore &>(*soloistCore) : rustCore;
+    PlaybackCore &baseCore = soloistCore ? static_cast<PlaybackCore &>(*soloistCore) : rustCore;
     // soloist is a connect device already; two would both be called Swift
     rustCore.setConnectDeviceEnabled(!soloistCore);
 #else
     rustCore.setConnectDeviceEnabled(true);
-    PlaybackCore &core = rustCore;
+    PlaybackCore &baseCore = rustCore;
 #endif
+    // spotify's songs through the spotify app, for accounts spotify gives
+    // librespot no keys for; a switch in the debugging settings
+    SpotifySession *sessionForApp = nullptr;
+#ifdef Q_OS_ANDROID
+    std::unique_ptr<SpotifyAppRemote> appRemote = std::make_unique<AndroidSpotifyAppRemote>();
+#else
+    std::unique_ptr<SpotifyAppRemote> appRemote;
+#endif
+    SpotifyAppCore appCore(&baseCore, std::move(appRemote),
+                           [&sessionForApp] { return sessionForApp ? sessionForApp->libraryClientId() : QString(); });
+#ifdef Q_OS_ANDROID
+    AndroidSpotifyAppRemote::listenWith(&appCore);
+#endif
+    PlaybackCore &core = appCore;
     // what playback connects with: the streaming quality, and how much of
     // what it streams is kept so a song played again needs no download
     const auto applyStreaming = [&] {
@@ -390,6 +406,7 @@ int main(int argc, char *argv[])
     KeychainCredentialStore credentials;
 #endif
     SpotifySession session(&core, &credentials, &network, &errors);
+    sessionForApp = &session;
     // the person's jellyfin server, in spotify's place while it is the source
     JellyfinClient jellyfin(&credentials, &network, &settings, &errors);
     session.attachJellyfin(&jellyfin);

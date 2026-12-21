@@ -718,5 +718,22 @@
   "Jam in this Wi-Fi Instead": "Лучше джем в этой сети Wi-Fi",
   "Listen together, Spotify or Jellyfin": "Слушайте вместе: Spotify или Jellyfin",
   "%1's Jam": "Джем: %1",
-  "Guest": "Гость"
+  "Guest": "Гость",
+  "Use Spotify app": "Через Spotify",
+  "Play through the Spotify app": "Играть через приложение Spotify",
+  "For accounts Spotify gives Swift no keys for (\"error audio key 0 1\"): the Spotify app plays the songs, Swift picks them. Needs Spotify Premium and the Spotify app. The equalizer, the visualizers, tempo and pitch, the TV and the Wi-Fi jam's sound do not work this way.": "Для аккаунтов, которым Spotify не даёт Swift ключей («error audio key 0 1»): песни играет приложение Spotify, а Swift их выбирает. Нужны Spotify Premium и приложение Spotify. Эквалайзер, визуализаторы, темп и тон, телевизор и звук Wi-Fi-джема так не работают.",
+  "Once, in your app on developer.spotify.com: Settings, Edit, tick \"Android\" under the APIs used, add this package name and fingerprint, and save.": "Один раз, в вашем приложении на developer.spotify.com: Settings, Edit, отметьте «Android» среди используемых API, добавьте это имя пакета и отпечаток и сохраните.",
+  "Copy package name": "Копировать имя пакета",
+  "Copy fingerprint": "Копировать отпечаток",
+  "The Spotify app is not installed.": "Приложение Spotify не установлено.",
+  "Connected to the Spotify app.": "Подключено к приложению Spotify.",
+  "The Spotify app said: %1": "Приложение Spotify ответило: %1",
+  "Connects to the Spotify app when a song plays.": "Подключится к приложению Spotify, когда заиграет песня.",
+  "Swift plays through the Spotify app (Settings, Debugging), so this does not reach the sound.": "Swift играет через приложение Spotify (Настройки, Отладка), поэтому это не влияет на звук.",
+  "Visualizers stay still while Swift plays through the Spotify app.": "Пока Swift играет через приложение Spotify, визуализаторы не двигаются.",
+  "Connect your Spotify library first: the Spotify app needs its Client ID.": "Сначала подключите библиотеку Spotify: приложению Spotify нужен её Client ID.",
+  "The Spotify app said no (%1). In your app on developer.spotify.com, tick Android and add Swift's package name and fingerprint, from Settings, Debugging.": "Приложение Spotify отказало (%1). В вашем приложении на developer.spotify.com отметьте Android и добавьте имя пакета и отпечаток Swift из Настройки, Отладка.",
+  "The Spotify app did not answer.": "Приложение Spotify не ответило.",
+  "The Spotify app went away.": "Приложение Spotify отключилось.",
+  "The Spotify app did not start the song.": "Приложение Spotify не запустило песню."
 }

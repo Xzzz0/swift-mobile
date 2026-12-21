@@ -478,10 +478,17 @@ FocusScope {
             }
             Component {
                 id: wifiJam
-                WifiJamPanel {
-                    scheme: root.scheme
-                    offersSpotifyJam: Jam.available
-                    onSpotifyJamRequested: jamHub.spotify = true
+                Item {
+                    WifiJamPanel {
+                        anchors.fill: parent
+                        opacity: SpotifyApp.enabled ? 0.38 : 1
+                        scheme: root.scheme
+                        offersSpotifyJam: Jam.available
+                        onSpotifyJamRequested: jamHub.spotify = true
+                    }
+                    SpotifyAppNotice {
+                        scheme: root.scheme
+                    }
                 }
             }
             Component {
@@ -495,14 +502,28 @@ FocusScope {
     }
     Component {
         id: tv
-        TvPanel {
-            scheme: root.scheme
+        Item {
+            TvPanel {
+                anchors.fill: parent
+                opacity: SpotifyApp.enabled ? 0.38 : 1
+                scheme: root.scheme
+            }
+            SpotifyAppNotice {
+                scheme: root.scheme
+            }
         }
     }
     Component {
         id: pitch
-        PitchPanel {
-            scheme: root.scheme
+        Item {
+            PitchPanel {
+                anchors.fill: parent
+                opacity: SpotifyApp.enabled ? 0.38 : 1
+                scheme: root.scheme
+            }
+            SpotifyAppNotice {
+                scheme: root.scheme
+            }
         }
     }
     Component {
@@ -518,6 +539,10 @@ FocusScope {
                 id: soundPanel
                 y: 12
                 width: soundScroll.width
+                opacity: SpotifyApp.enabled ? 0.38 : 1
+                scheme: root.scheme
+            }
+            SpotifyAppNotice {
                 scheme: root.scheme
             }
         }

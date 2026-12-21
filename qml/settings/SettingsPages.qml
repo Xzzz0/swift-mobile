@@ -141,8 +141,14 @@ Item {
 
                 ConfigSwitch {
                     text: qsTr("Show audio visualizers")
+                    // the spotify app's sound never passes through swift
+                    enabled: !SpotifyApp.enabled
                     checked: Settings.visualizersEnabled
                     onToggledTo: (checked) => Settings.visualizersEnabled = checked
+                }
+                NoteText {
+                    visible: SpotifyApp.enabled
+                    text: qsTr("Visualizers stay still while Swift plays through the Spotify app.")
                 }
                 ConfigSwitch {
                     text: qsTr("Player bar visualizer")
@@ -1196,6 +1202,7 @@ Item {
             ContentSection {
                 // a recording stays findable, so it can be sent
                 visible: !App.mobile || about.revealed || Settings.debuggingEnabled || LogRecorder.recording
+                         || SpotifyApp.enabled
                 title: qsTr("Debugging")
                 symbol: "bug_report"
 
@@ -1231,6 +1238,50 @@ Item {
                         enabled: LogRecorder.size > 0
                         onClicked: LogRecorder.clear()
                     }
+                }
+
+                ConfigSwitch {
+                    objectName: "playThroughSpotifyApp"
+                    visible: SpotifyApp.available
+                    text: qsTr("Play through the Spotify app")
+                    checked: SpotifyApp.enabled
+                    onToggledTo: (checked) => SpotifyApp.enabled = checked
+                }
+                NoteText {
+                    visible: SpotifyApp.available
+                    text: qsTr("For accounts Spotify gives Swift no keys for (\"error audio key 0 1\"): the Spotify app plays the songs, Swift picks them. Needs Spotify Premium and the Spotify app. The equalizer, the visualizers, tempo and pitch, the TV and the Wi-Fi jam's sound do not work this way.")
+                }
+                NoteText {
+                    visible: SpotifyApp.available && SpotifyApp.enabled
+                    text: qsTr("Once, in your app on developer.spotify.com: Settings, Edit, tick \"Android\" under the APIs used, add this package name and fingerprint, and save.")
+                         + "\n" + SpotifyApp.packageName + "\n" + SpotifyApp.fingerprint
+                }
+                Flow {
+                    visible: SpotifyApp.available && SpotifyApp.enabled
+                    x: 8
+                    width: parent.width - 16
+                    spacing: 8
+                    topPadding: 4
+
+                    TextButton {
+                        variant: TextButton.Tonal
+                        symbol: "content_copy"
+                        text: qsTr("Copy package name")
+                        onClicked: App.copyToClipboard(SpotifyApp.packageName)
+                    }
+                    TextButton {
+                        variant: TextButton.Tonal
+                        symbol: "content_copy"
+                        text: qsTr("Copy fingerprint")
+                        onClicked: App.copyToClipboard(SpotifyApp.fingerprint)
+                    }
+                }
+                NoteText {
+                    visible: SpotifyApp.available && SpotifyApp.enabled
+                    text: !SpotifyApp.installed ? qsTr("The Spotify app is not installed.")
+                        : SpotifyApp.connected ? qsTr("Connected to the Spotify app.")
+                        : SpotifyApp.problem.length > 0 ? qsTr("The Spotify app said: %1").arg(SpotifyApp.problem)
+                        : qsTr("Connects to the Spotify app when a song plays.")
                 }
 
                 ConfigSwitch {

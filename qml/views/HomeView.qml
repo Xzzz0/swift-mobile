@@ -382,6 +382,9 @@ Flickable {
             }
             contentItem: WifiJamPanel {
                 scheme: PlayerStyle.darkScheme
+                // its sound comes from swift, which the spotify app's never passes
+                enabled: !SpotifyApp.enabled
+                opacity: enabled ? 1 : 0.38
             }
         }
 
