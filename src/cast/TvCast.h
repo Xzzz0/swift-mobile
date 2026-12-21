@@ -134,6 +134,7 @@ private:
     QString m_mac;
     /// the page's own path: only who was told the address gets the sound
     QString m_secret;
+    QString m_earlierSecret;
     /// the remote channel's certificate, kept once the television lets swift in
     QString m_certificate;
     bool m_untrusted = false;

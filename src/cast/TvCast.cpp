@@ -12,7 +12,6 @@
 #include <QNetworkInterface>
 #include <QNetworkReply>
 #include <QRandomGenerator>
-#include <QRegularExpression>
 #include <QSslCertificate>
 #include <QSslConfiguration>
 #include <QSslError>
@@ -373,6 +372,8 @@ void TvCast::start(const QString &address)
     // the page itself; one session on a home network does not need more
     m_secret = QString::fromLatin1(QByteArray::number(QRandomGenerator::system()->bounded(Q_UINT64_C(36) * 36 * 36 * 36 * 36 * 36 * 36 * 36), 36)
                                        .rightJustified(8, '0'));
+    // the path the television's browser last had swift's page under: its tab may come back with it
+    m_earlierSecret = Settings::instance() ? Settings::instance()->value(QStringLiteral("tvSecrets/") + m_address).toString() : QString();
     m_televisionName = m_address;
     m_wasAsleep = false;
     if (!listen()) {
@@ -712,15 +713,18 @@ void TvCast::serve(QTcpSocket *socket)
         const QByteArray prefix = '/' + m_secret.toLatin1() + '/';
         const QByteArray full = request.value(1).split('?').value(0);
         QByteArray path = !m_secret.isEmpty() && full.startsWith(prefix) ? '/' + full.mid(prefix.size()) : QByteArray();
-        // a television's browser brings back its last tab, swift's page of an
-        // earlier time under that time's path: from the television itself, it leads in too
-        static const QRegularExpression kEarlier(QStringLiteral("^/[0-9a-z]{8}(/.*)$"));
-        if (path.isEmpty() && !m_secret.isEmpty()
-            && QHostAddress(m_address).isEqual(socket->peerAddress(), QHostAddress::ConvertV4MappedToIPv4)) {
-            const QRegularExpressionMatch earlier = kEarlier.match(QString::fromLatin1(full));
-            if (earlier.hasMatch()) {
-                path = earlier.captured(1).toLatin1();
+        const bool fromTelevision = QHostAddress(m_address).isEqual(socket->peerAddress(), QHostAddress::ConvertV4MappedToIPv4);
+        if (path == "/ws" && fromTelevision) {
+            if (Settings *settings = Settings::instance();
+                settings && settings->value(QStringLiteral("tvSecrets/") + m_address).toString() != m_secret) {
+                settings->setValue(QStringLiteral("tvSecrets/") + m_address, m_secret);
             }
+        }
+        // a television's browser brings back its last tab, swift's page of the
+        // time before under that time's path: from the television itself, it leads in too
+        const QByteArray earlier = '/' + m_earlierSecret.toLatin1() + '/';
+        if (path.isEmpty() && !m_earlierSecret.isEmpty() && fromTelevision && full.startsWith(earlier)) {
+            path = '/' + full.mid(earlier.size());
         }
         // a guess from elsewhere is no page: swift keeps on bringing the real one
         if (!path.isEmpty()) {

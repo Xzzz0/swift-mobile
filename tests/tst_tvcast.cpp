@@ -196,15 +196,29 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(television.received.size(), 4, 5'000);
         QVERIFY(television.received.at(0).contains("KEY_UP"));
 
-        // the television brings back swift's page from the last time, under that time's path
-        QNetworkReply *page = network.get(QNetworkRequest(QUrl(root + "49jclwos/")));
+        // the page comes; the next time, the television brings it back under this time's path
+        const QString earlier = QUrl(cast.pageUrl()).path();
+        QWebSocket first;
+        first.open(QUrl(cast.pageUrl().replace("http", "ws") + "ws"));
+        QTRY_COMPARE(cast.listeners(), 1);
+        cast.stop();
+        cast.start(QStringLiteral("127.0.0.1"));
+        QTRY_COMPARE(cast.state(), TvCast::Opening);
+        QVERIFY(QUrl(cast.pageUrl()).path() != earlier);
+        const QString port = QString::number(cast.pagePort());
+        QNetworkReply *page = network.get(QNetworkRequest(QUrl("http://127.0.0.1:" + port + earlier)));
         QTRY_VERIFY(page->isFinished());
         QCOMPARE(page->error(), QNetworkReply::NoError);
         QVERIFY(page->readAll().contains("swiftTv"));
+        // any other path of that shape still leads nowhere
+        QNetworkReply *other = network.get(QNetworkRequest(QUrl("http://127.0.0.1:" + port + "/49jclwos/")));
+        QTRY_VERIFY(other->isFinished());
+        QCOMPARE(other->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 404);
         QWebSocket socket;
-        socket.open(QUrl(QStringLiteral("ws://127.0.0.1:%1/49jclwos/ws").arg(cast.pagePort())));
+        socket.open(QUrl("ws://127.0.0.1:" + port + earlier + "ws"));
         QTRY_COMPARE(cast.listeners(), 1);
         cast.stop();
+        m_settings->remove(QStringLiteral("tvSecrets/127.0.0.1"));
     }
 
     void theAddressIsTypedWhenTheBrowsersKeyboardComesUp()
