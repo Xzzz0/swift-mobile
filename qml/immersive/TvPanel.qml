@@ -28,7 +28,7 @@ Item {
             return qsTr("Your TV asks whether to let Swift in. Choose Allow with its remote.")
         }
         if (TvCast.state === TvCast.Opening && TvCast.problem === TvCast.NotOpened) {
-            return qsTr("Open the TV's browser and go to this address:")
+            return qsTr("Your TV did not open its browser by itself. Open the browser (Internet) with the TV's remote and go to this address:")
         }
         if (TvCast.state === TvCast.Streaming) {
             return qsTr("The sound comes from the TV now. If it stays quiet, press OK on the TV's remote once.")

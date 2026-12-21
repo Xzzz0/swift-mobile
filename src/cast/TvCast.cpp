@@ -36,10 +36,10 @@ TvCast *s_instance = nullptr;
 constexpr int kPumpMs = 25;
 /// a tenth of a second of stereo at 48 khz, the most sent at once
 constexpr qsizetype kChunkFloats = 9'600;
-/// how long a television gets to show its page
-constexpr int kOpenMs = 25'000;
 /// how long a way of opening the browser gets before the next is tried
 constexpr int kNextWayMs = 7'000;
+/// how long a television gets to show its page: every way, then the address
+constexpr int kOpenMs = 3 * kNextWayMs;
 /// a remote channel with no answer this long is waiting for the person
 constexpr int kAskMs = 1'500;
 // awake a samsung answers as both; asleep (standby) only as a dial receiver
@@ -119,6 +119,9 @@ TvCast::TvCast(QObject *parent)
     connect(&m_openTimer, &QTimer::timeout, this, [this] {
         // the page did not come: the person can still type its address
         if (m_state == Opening) {
+            if (!m_pageAsked) {
+                launchBrowserPlainly();
+            }
             enter(Opening, NotOpened);
         }
     });
@@ -398,7 +401,13 @@ void TvCast::start(const QString &address)
 
 void TvCast::readDevice(const QString &, const QByteArray &body)
 {
-    const QJsonObject device = QJsonDocument::fromJson(body).object().value(QLatin1StringView("device")).toObject();
+    const QJsonObject top = QJsonDocument::fromJson(body).object();
+    const QJsonObject device = top.value(QLatin1StringView("device")).toObject();
+    // which television, and how new: newer ones may ignore ways that older ones take
+    qCInfo(lcCast) << "the television is" << device.value(QLatin1StringView("modelName")).toString()
+                   << device.value(QLatin1StringView("model")).toString() << device.value(QLatin1StringView("OS")).toString()
+                   << "firmware" << device.value(QLatin1StringView("firmwareVersion")).toString() << "api"
+                   << top.value(QLatin1StringView("version")).toString();
     m_televisionName = device.value(QLatin1StringView("name")).toString(m_address);
     m_mac = device.value(QLatin1StringView("wifiMac")).toString();
     // a television asleep still answers here, and wakes over the network
@@ -549,6 +558,27 @@ void TvCast::openPage(int attempt)
             }
         });
     }
+}
+
+void TvCast::launchBrowserPlainly(int attempt)
+{
+    // the remote channel's ways were ignored: the device api opens an app,
+    // though at no page, so the person only has to type the address there
+    static constexpr const char *kBrowsers[] = {"org.tizen.browser", "3201907018807"};
+    const QString app = QString::fromLatin1(kBrowsers[attempt]);
+    QNetworkRequest request(QUrl(QStringLiteral("http://%1:%2/api/v2/applications/%3").arg(m_address).arg(m_apiPort).arg(app)));
+    request.setTransferTimeout(4'000);
+    QNetworkReply *reply = m_network.post(request, QByteArray());
+    connect(reply, &QNetworkReply::finished, this, [this, reply, app, attempt, address = m_address] {
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        qCInfo(lcCast) << "opened" << app << "through the device api:" << status << reply->errorString()
+                       << reply->readAll().left(200);
+        if ((status < 200 || status >= 300) && attempt + 1 < int(std::size(kBrowsers)) && address == m_address
+            && m_state == Opening) {
+            launchBrowserPlainly(attempt + 1);
+        }
+    });
 }
 
 void TvCast::trustAgain()

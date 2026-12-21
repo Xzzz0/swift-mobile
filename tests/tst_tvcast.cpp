@@ -38,6 +38,7 @@ public:
     bool allow = true;
     QString givenToken = QStringLiteral("token-1");
     QStringList received;
+    QList<QByteArray> requests;
     QUrl remoteUrl;
 
     FakeTelevision()
@@ -50,7 +51,7 @@ public:
                 if (!socket->peek(4096).contains("\r\n\r\n")) {
                     return;
                 }
-                socket->readAll();
+                requests.append(socket->readAll().split('\r').first());
                 const QByteArray body = QJsonDocument(QJsonObject {
                     {"device", QJsonObject {{"name", "Living Room TV"}, {"PowerState", power}, {"wifiMac", "80:47:86:00:00:01"}}},
                 }).toJson();
@@ -141,6 +142,24 @@ private slots:
         cast.start(QStringLiteral("127.0.0.1"));
         QTRY_VERIFY(!television.received.isEmpty());
         QCOMPARE(QUrlQuery(television.remoteUrl).queryItemValue("token"), QStringLiteral("token-1"));
+        cast.stop();
+    }
+
+    void aTelevisionIgnoringTheWaysGetsItsBrowserOpenedAndTheAddressShown()
+    {
+        FakeTelevision television;
+        TvCast cast(nullptr);
+        bool enabled = false;
+        QList<float> pending;
+        useFakeSound(cast, &pending, &enabled);
+        cast.setTelevisionPorts(television.api.serverPort(), television.remote.serverPort(), false);
+
+        cast.start(QStringLiteral("127.0.0.1"));
+        QTRY_COMPARE_WITH_TIMEOUT(television.received.size(), 3, 20'000);
+        QCOMPARE(cast.problem(), TvCast::NoProblem);
+        QTRY_COMPARE_WITH_TIMEOUT(cast.problem(), TvCast::NotOpened, 10'000);
+        QCOMPARE(cast.state(), TvCast::Opening);
+        QTRY_VERIFY(television.requests.contains("POST /api/v2/applications/org.tizen.browser HTTP/1.1"));
         cast.stop();
     }
 

@@ -113,6 +113,7 @@ private:
     void connectRemote();
     void remoteMessage(const QString &message);
     void openPage(int attempt = 0);
+    void launchBrowserPlainly(int attempt = 0);
     void wake(const QString &mac);
     void pollUntilOn(int triesLeft);
     void serve(QTcpSocket *socket);
