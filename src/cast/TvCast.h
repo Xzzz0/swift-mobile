@@ -115,6 +115,7 @@ private:
     void openPage(int attempt = 0);
     void launchBrowserPlainly(int attempt = 0);
     void pressKey(const char *key);
+    void clickAddressBarSoon();
     void typeAddress();
     void wake(const QString &mac);
     void pollUntilOn(int triesLeft);
@@ -155,7 +156,7 @@ private:
     QString m_artFile;
     QByteArray m_artBytes;
     bool m_keyboardSeen = false;
-    bool m_walked = false;
+    int m_walked = 0;
     int m_typed = 0;
     int m_artCount = 0;
     QJsonObject m_playState;

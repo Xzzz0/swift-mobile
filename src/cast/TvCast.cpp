@@ -488,20 +488,9 @@ void TvCast::remoteMessage(const QString &message)
         }
     } else if (event == QLatin1StringView("ms.remote.touchEnable")) {
         // a browser came to the front: if its keyboard does not come by
-        // itself, swift goes up to the address bar and opens it
+        // itself, swift clicks its address bar
         qCInfo(lcCast) << "television says" << message.left(400);
-        if (m_state == Opening && !m_pageAsked && !m_keyboardSeen && !m_walked) {
-            m_walked = true;
-            QTimer::singleShot(3'000, this, [this, address = m_address] {
-                if (address == m_address && m_state == Opening && !m_pageAsked && !m_keyboardSeen) {
-                    qCInfo(lcCast) << "going up to the browser's address bar";
-                    for (int i = 0; i < 3; ++i) {
-                        pressKey("KEY_UP");
-                    }
-                    pressKey("KEY_ENTER");
-                }
-            });
-        }
+        clickAddressBarSoon();
     } else if (event == QLatin1StringView("ms.channel.unauthorized")) {
         m_remote.abort();
         enter(Off, Refused);
@@ -567,7 +556,7 @@ void TvCast::openPage(int attempt)
     if (attempt == 0) {
         m_pageAsked = false;
         m_keyboardSeen = false;
-        m_walked = false;
+        m_walked = 0;
         m_typed = 0;
         if (m_pages.isEmpty()) {
             enter(Opening);
@@ -597,6 +586,36 @@ void TvCast::openPage(int attempt)
             }
         });
     }
+}
+
+void TvCast::clickAddressBarSoon()
+{
+    // samsung's browser is worked with a pointer, not with the arrow keys:
+    // the pointer goes to the top left corner, then onto the address bar
+    if (m_state != Opening || m_pageAsked || m_keyboardSeen || m_walked >= 2) {
+        return;
+    }
+    ++m_walked;
+    QTimer::singleShot(3'000, this, [this, address = m_address] {
+        if (address != m_address || m_state != Opening || m_pageAsked || m_keyboardSeen) {
+            return;
+        }
+        qCInfo(lcCast) << "clicking the browser's address bar";
+        const auto mouse = [this](const QJsonObject &params) {
+            const QJsonObject message {{"method", "ms.remote.control"}, {"params", params}};
+            m_remote.sendTextMessage(QString::fromUtf8(QJsonDocument(message).toJson(QJsonDocument::Compact)));
+        };
+        const auto move = [&mouse](int x, int y) {
+            mouse({{"Cmd", "Move"}, {"Position", QJsonObject {{"x", x}, {"y", y}, {"Time", "0"}}},
+                   {"TypeOfRemote", "ProcessMouseDevice"}});
+        };
+        for (int i = 0; i < 6; ++i) {
+            move(-500, -500);
+        }
+        // shortcut: where the address bar of a 2020 samsung's browser sits, guessed; measure it on more televisions
+        move(700, 45);
+        mouse({{"Cmd", "LeftClick"}, {"TypeOfRemote", "ProcessMouseDevice"}});
+    });
 }
 
 void TvCast::pressKey(const char *key)
@@ -646,6 +665,9 @@ void TvCast::launchBrowserPlainly(int attempt)
         if (status >= 300 && attempt + 1 < int(std::size(kBrowsers)) && address == m_address
             && m_state == Opening) {
             launchBrowserPlainly(attempt + 1);
+        } else if (address == m_address) {
+            // a browser already in front does not say so again
+            clickAddressBarSoon();
         }
     });
 }

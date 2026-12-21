@@ -170,6 +170,8 @@ private slots:
         cast.start(QStringLiteral("127.0.0.1"));
         QTRY_VERIFY_WITH_TIMEOUT(television.requests.contains("POST /api/v2/applications/org.tizen.browser HTTP/1.1"), 3'000);
         QCOMPARE(television.received.size(), 1);
+        // the browser was in front already, and says nothing: swift clicks its address bar anyway
+        QTRY_VERIFY_WITH_TIMEOUT(television.received.last().contains("LeftClick"), 15'000);
         cast.stop();
         m_settings->remove(QStringLiteral("tvPlainBrowser/127.0.0.1"));
     }
@@ -193,8 +195,10 @@ private slots:
         QCOMPARE(guess->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 404);
         television.received.clear();
         television.socket->sendTextMessage(QStringLiteral(R"({"event":"ms.remote.touchEnable"})"));
-        QTRY_COMPARE_WITH_TIMEOUT(television.received.size(), 4, 5'000);
-        QVERIFY(television.received.at(0).contains("KEY_UP"));
+        // samsung's browser has a pointer: it goes to the corner, onto the bar, and clicks
+        QTRY_COMPARE_WITH_TIMEOUT(television.received.size(), 8, 5'000);
+        QVERIFY(television.received.at(0).contains("ProcessMouseDevice"));
+        QVERIFY(television.received.at(7).contains("LeftClick"));
 
         // the page comes; the next time, the television brings it back under this time's path
         const QString earlier = QUrl(cast.pageUrl()).path();
