@@ -5,7 +5,9 @@
 #include <QList>
 #include <QNetworkAccessManager>
 #include <QObject>
+#include <QNetworkInterface>
 #include <QPointer>
+#include <QSet>
 #include <QTcpServer>
 #include <QTimer>
 #include <QUdpSocket>
@@ -50,8 +52,9 @@ class TvCast : public QObject {
 public:
     enum State { Off, Connecting, AskingTelevision, Opening, Streaming };
     Q_ENUM(State)
-    /// Untrusted: the television's certificate is not the one met before
-    enum Problem { NoProblem, Unreachable, Refused, NotOpened, NoNetwork, Untrusted };
+    /// Untrusted: the television's certificate is not the one met before;
+    /// Asleep: it did not wake from standby, so it could not ask
+    enum Problem { NoProblem, Unreachable, Refused, NotOpened, NoNetwork, Untrusted, Asleep };
     Q_ENUM(Problem)
 
     static constexpr quint16 kPagePort = 47801;
@@ -93,6 +96,8 @@ public:
     quint16 pagePort() const { return m_http.serverPort(); }
     /// the token a television gave, so it does not ask again
     QString tokenFor(const QString &address) const;
+    /// every other address of the own /24 networks, where a television may be
+    static QStringList neighbours(const QList<QNetworkAddressEntry> &own);
 
 signals:
     void changed();
@@ -115,6 +120,8 @@ private:
     void pump();
     void sendToPages(const QJsonObject &message);
     void readSsdp();
+    /// asks the address whether it is a samsung television, and lists it
+    void probe(const QString &address);
     QHostAddress ownAddressFacing(const QHostAddress &television) const;
 
     State m_state = Off;
@@ -146,6 +153,7 @@ private:
     QUdpSocket m_ssdp;
     QTimer m_searchTimer;
     QVariantList m_televisions;
+    QSet<QString> m_probed;
     quint16 m_apiPort = 8001;
     quint16 m_remotePort = 8002;
     bool m_secureRemote = true;

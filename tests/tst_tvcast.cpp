@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
+#include <QNetworkInterface>
 #include <QNetworkReply>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -209,6 +210,13 @@ private slots:
         QCOMPARE(page->error(), QNetworkReply::NoError);
         QVERIFY(page->readAll().contains("swiftTv"));
         QCOMPARE(page->rawHeader("Referrer-Policy"), QByteArray("no-referrer"));
+        // a samsung from 2018 asks without the last slash: it is sent to the page
+        QNetworkRequest slashless(QUrl(cast.pageUrl().chopped(1)));
+        slashless.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        QNetworkReply *redirect = network.get(slashless);
+        QTRY_VERIFY(redirect->isFinished());
+        QCOMPARE(redirect->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 302);
+        QCOMPARE(redirect->rawHeader("Location"), QUrl(cast.pageUrl()).path().toUtf8());
         QNetworkReply *missing = network.get(QNetworkRequest(QUrl(cast.pageUrl() + "secret")));
         QTRY_VERIFY(missing->isFinished());
         QCOMPARE(missing->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 404);
@@ -294,6 +302,80 @@ private slots:
         QVERIFY(!enabled);
         QTRY_COMPARE(closed.size(), 1);
         QCOMPARE(cast.pageUrl(), QString());
+    }
+
+    void neighboursAreTheOwnHomeNetwork()
+    {
+        QNetworkAddressEntry home;
+        home.setIp(QHostAddress(QStringLiteral("192.168.178.30")));
+        home.setPrefixLength(24);
+        QNetworkAddressEntry mobileData;
+        mobileData.setIp(QHostAddress(QStringLiteral("100.71.3.9")));
+        mobileData.setPrefixLength(30);
+        QNetworkAddressEntry linkLocal;
+        linkLocal.setIp(QHostAddress(QStringLiteral("169.254.10.2")));
+        linkLocal.setPrefixLength(16);
+        const QStringList addresses = TvCast::neighbours({home, mobileData, linkLocal, home});
+        QCOMPARE(addresses.size(), 253);
+        QVERIFY(addresses.contains(QStringLiteral("192.168.178.22")));
+        QVERIFY(addresses.contains(QStringLiteral("192.168.178.1")));
+        QVERIFY(addresses.contains(QStringLiteral("192.168.178.254")));
+        QVERIFY(!addresses.contains(QStringLiteral("192.168.178.30")));
+        QVERIFY(!addresses.contains(QStringLiteral("192.168.178.0")));
+        QVERIFY(!addresses.contains(QStringLiteral("192.168.178.255")));
+    }
+
+    /// SWIFT_TV_REAL=<seconds>: finds the real televisions on the network as
+    /// the app does, and asks every one of them at once to open the page
+    void realTelevisions()
+    {
+        const int seconds = qEnvironmentVariableIntValue("SWIFT_TV_REAL");
+        if (seconds <= 0) {
+            QSKIP("set SWIFT_TV_REAL to try the televisions on this network");
+        }
+        TvCast finder(nullptr);
+        finder.search();
+        QTRY_VERIFY_WITH_TIMEOUT(!finder.searching(), 10'000);
+        qInfo() << "FOUND" << finder.televisions();
+        QVERIFY(!finder.televisions().isEmpty());
+        std::vector<std::unique_ptr<TvCast>> casts;
+        bool enabled = false;
+        double phase = 0;
+        for (const QVariant &television : finder.televisions()) {
+            const QString address = television.toMap().value(QStringLiteral("address")).toString();
+            if (qEnvironmentVariableIsSet("SWIFT_TV_ONLY") && address != qEnvironmentVariable("SWIFT_TV_ONLY")) {
+                continue;
+            }
+            auto cast = std::make_unique<TvCast>(nullptr);
+            cast->setSoundSource(
+                [&](float *out, qsizetype capacity) {
+                    const qsizetype frames = std::min<qsizetype>(capacity / 2, 1'200);
+                    for (qsizetype frame = 0; frame < frames; ++frame) {
+                        const float sample = float(std::sin(phase) * 0.15);
+                        phase += 2 * M_PI * 440 / 48'000;
+                        out[2 * frame] = sample;
+                        out[2 * frame + 1] = sample;
+                    }
+                    return enabled ? frames * 2 : 0;
+                },
+                [] { return 48'000; }, [&](bool on) { enabled = on; });
+            cast->publishSong({{"title", "Swift Test"}, {"artists", "Claude"}, {"album", "TV-Test"},
+                               {"colors", QVariantMap {{"primary", "#8fd0ff"}, {"base", "#1b2a36"}}}});
+            cast->publishState(true, 0, 600'000);
+            connect(cast.get(), &TvCast::changed, this, [c = cast.get(), address] {
+                qInfo() << "TV" << address << c->televisionName() << c->state() << c->problem() << c->pageUrl();
+            });
+            connect(cast.get(), &TvCast::listenersChanged, this,
+                    [c = cast.get(), address] { qInfo() << "TV" << address << "listeners" << c->listeners(); });
+            connect(cast.get(), &TvCast::commandReceived, this,
+                    [address](const QString &command) { qInfo() << "TV" << address << "COMMAND" << command; });
+            cast->start(address);
+            casts.push_back(std::move(cast));
+        }
+        QTest::qWait(seconds * 1000);
+        for (const auto &cast : casts) {
+            qInfo() << "END" << cast->televisionName() << cast->state() << cast->problem() << "listeners" << cast->listeners();
+        }
     }
 
     /// SWIFT_TV_LOOK=<seconds>: serves the page with a tone and a song for a

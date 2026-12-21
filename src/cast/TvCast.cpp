@@ -40,7 +40,9 @@ constexpr qsizetype kChunkFloats = 9'600;
 constexpr int kOpenMs = 25'000;
 /// a remote channel with no answer this long is waiting for the person
 constexpr int kAskMs = 1'500;
-constexpr auto kSsdpTarget = "urn:samsung.com:device:RemoteControlReceiver:1";
+// awake a samsung answers as both; asleep (standby) only as a dial receiver
+constexpr const char *kSsdpTargets[] = {"urn:samsung.com:device:RemoteControlReceiver:1",
+                                        "urn:dial-multiscreen-org:device:dialreceiver:1"};
 
 QString deviceName()
 {
@@ -150,7 +152,7 @@ TvCast::TvCast(QObject *parent)
     });
 
     m_searchTimer.setSingleShot(true);
-    m_searchTimer.setInterval(4'000);
+    m_searchTimer.setInterval(6'000);
     connect(&m_searchTimer, &QTimer::timeout, this, [this] {
         m_ssdp.close();
         emit televisionsChanged();
@@ -259,17 +261,52 @@ QString TvCast::tokenFor(const QString &address) const
 void TvCast::search()
 {
     m_ssdp.close();
-    if (!m_ssdp.bind(QHostAddress::AnyIPv4, 0)) {
-        return;
+    m_probed.clear();
+    m_televisions.clear();
+    if (m_ssdp.bind(QHostAddress::AnyIPv4, 0)) {
+        for (const char *target : kSsdpTargets) {
+            const QByteArray ask = QByteArray("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: ")
+                                 + target + "\r\n\r\n";
+            // twice: a datagram may be lost on wi-fi
+            for (int time = 0; time < 2; ++time) {
+                m_ssdp.writeDatagram(ask, QHostAddress(QStringLiteral("239.255.255.250")), 1900);
+            }
+        }
     }
-    const QByteArray ask = QByteArray("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: ")
-                         + kSsdpTarget + "\r\n\r\n";
-    // twice: a datagram may be lost on wi-fi
-    for (int time = 0; time < 2; ++time) {
-        m_ssdp.writeDatagram(ask, QHostAddress(QStringLiteral("239.255.255.250")), 1900);
+    // some wi-fi drops multicast, and a repeater may not pass it on: every
+    // neighbour is asked too, so a television is found without its address
+    QList<QNetworkAddressEntry> own;
+    for (const QNetworkInterface &face : QNetworkInterface::allInterfaces()) {
+        if ((face.flags() & QNetworkInterface::IsUp) && !(face.flags() & QNetworkInterface::IsLoopBack)) {
+            own += face.addressEntries();
+        }
+    }
+    for (const QString &address : neighbours(own)) {
+        probe(address);
     }
     m_searchTimer.start();
     emit televisionsChanged();
+}
+
+QStringList TvCast::neighbours(const QList<QNetworkAddressEntry> &own)
+{
+    QStringList addresses;
+    for (const QNetworkAddressEntry &entry : own) {
+        const QHostAddress ip = entry.ip();
+        // only a home network: not mobile data, not a link without a router
+        if (ip.protocol() != QAbstractSocket::IPv4Protocol || !ip.isPrivateUse() || ip.isLinkLocal()) {
+            continue;
+        }
+        // shortcut: a bigger network is only searched in the own /24, enough for home routers
+        const quint32 base = ip.toIPv4Address() & 0xffffff00u;
+        for (quint32 host = 1; host < 255; ++host) {
+            if (base + host != ip.toIPv4Address()) {
+                addresses += QHostAddress(base + host).toString();
+            }
+        }
+    }
+    addresses.removeDuplicates();
+    return addresses;
 }
 
 void TvCast::readSsdp()
@@ -278,36 +315,40 @@ void TvCast::readSsdp()
         QHostAddress from;
         QByteArray answer(int(m_ssdp.pendingDatagramSize()), Qt::Uninitialized);
         m_ssdp.readDatagram(answer.data(), answer.size(), &from);
-        if (!answer.contains("samsung")) {
-            continue;
+        if (answer.toLower().contains("samsung")) {
+            probe(QHostAddress(from.toIPv4Address()).toString());
         }
-        const QString address = QHostAddress(from.toIPv4Address()).toString();
+    }
+}
+
+void TvCast::probe(const QString &address)
+{
+    if (m_probed.contains(address)) {
+        return;
+    }
+    m_probed.insert(address);
+    // its name, from the same api a connection starts with
+    QNetworkRequest request(QUrl(QStringLiteral("http://%1:%2/api/v2/").arg(address).arg(m_apiPort)));
+    request.setTransferTimeout(3'000);
+    QNetworkReply *reply = m_network.get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, address] {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            return;
+        }
+        const QJsonObject device = QJsonDocument::fromJson(reply->readAll()).object().value(QLatin1StringView("device")).toObject();
+        if (device.isEmpty()) {
+            return;
+        }
         const bool known = std::any_of(m_televisions.cbegin(), m_televisions.cend(), [&](const QVariant &entry) {
             return entry.toMap().value(QStringLiteral("address")).toString() == address;
         });
-        if (known) {
-            continue;
+        if (!known) {
+            m_televisions.append(QVariantMap {{QStringLiteral("name"), device.value(QLatin1StringView("name")).toString(address)},
+                                              {QStringLiteral("address"), address}});
+            emit televisionsChanged();
         }
-        // its name, from the same api a connection starts with
-        QNetworkRequest request(QUrl(QStringLiteral("http://%1:%2/api/v2/").arg(address).arg(m_apiPort)));
-        request.setTransferTimeout(3'000);
-        QNetworkReply *reply = m_network.get(request);
-        connect(reply, &QNetworkReply::finished, this, [this, reply, address] {
-            reply->deleteLater();
-            const QJsonObject device = QJsonDocument::fromJson(reply->readAll()).object().value(QLatin1StringView("device")).toObject();
-            if (reply->error() != QNetworkReply::NoError || device.isEmpty()) {
-                return;
-            }
-            const bool known = std::any_of(m_televisions.cbegin(), m_televisions.cend(), [&](const QVariant &entry) {
-                return entry.toMap().value(QStringLiteral("address")).toString() == address;
-            });
-            if (!known) {
-                m_televisions.append(QVariantMap {{QStringLiteral("name"), device.value(QLatin1StringView("name")).toString()},
-                                                  {QStringLiteral("address"), address}});
-                emit televisionsChanged();
-            }
-        });
-    }
+    });
 }
 
 // --- connecting ---------------------------------------------------------------------
@@ -433,6 +474,13 @@ void TvCast::remoteMessage(const QString &message)
     } else if (event == QLatin1StringView("ms.channel.unauthorized")) {
         m_remote.abort();
         enter(Off, Refused);
+    } else if (event == QLatin1StringView("ms.channel.timeOut")) {
+        // nobody answered the question on screen: a television that did not
+        // wake has its screen off, and asks in the dark
+        m_remote.abort();
+        enter(Off, m_wasAsleep ? Asleep : Refused);
+    } else {
+        qCInfo(lcCast) << "television says" << message.left(400);
     }
 }
 
@@ -538,6 +586,7 @@ void TvCast::serve(QTcpSocket *socket)
             return;
         }
         const QList<QByteArray> request = head.left(head.indexOf("\r\n")).split(' ');
+        qCInfo(lcCast) << "asked by" << socket->peerAddress().toString() << request.value(0) << request.value(1).left(40);
         // anything else on the wi-fi is shown nothing: only the address the
         // television was given leads in
         const QByteArray prefix = '/' + m_secret.toLatin1() + '/';
@@ -553,6 +602,11 @@ void TvCast::serve(QTcpSocket *socket)
         socket->read(end + 4);
         if (request.value(0) != "GET") {
             socket->write(response(404, "text/plain", "no"));
+        } else if (!m_secret.isEmpty() && full == prefix.chopped(1)) {
+            // some televisions' browsers drop the last slash: the page's
+            // own paths are relative to it, so it is put back
+            socket->write("HTTP/1.1 302 Found\r\nLocation: " + prefix
+                          + "\r\nContent-Length: 0\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n");
         } else if (path == "/" || path == "/index.html") {
             QFile page(QStringLiteral(":/qt/qml/Swift/resources/tv/index.html"));
             socket->write(page.open(QIODevice::ReadOnly) ? response(200, "text/html; charset=utf-8", page.readAll())

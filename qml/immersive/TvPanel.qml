@@ -37,6 +37,7 @@ Item {
         case TvCast.Unreachable: return qsTr("No TV answered there. Is it on the same Wi-Fi?")
         case TvCast.Refused: return qsTr("The TV did not let Swift in. Allow it under Settings → General → External Device Manager → Device Connection Manager.")
         case TvCast.NoNetwork: return qsTr("Swift could not open its page on this network.")
+        case TvCast.Asleep: return qsTr("The TV did not wake up, so it could not ask. Turn it on with its remote and try again. To wake it from the phone next time, turn on Settings → General → Network → Expert Settings → Power On with Mobile on the TV.")
         case TvCast.Untrusted: return qsTr("This TV identifies itself differently than last time, so Swift did not connect. If the TV was reset, trust it again.")
         default: return qsTr("Samsung TVs with Tizen show Swift's player in their browser. The phone and the TV need the same Wi-Fi.")
         }
@@ -44,8 +45,9 @@ Item {
 
     implicitHeight: column.implicitHeight + 44
 
+    // the list is fresh each time: televisions come and go
     Component.onCompleted: {
-        if (TvCast.state === TvCast.Off && TvCast.televisions.length === 0) {
+        if (TvCast.state === TvCast.Off) {
             TvCast.search()
         }
     }
@@ -127,7 +129,15 @@ Item {
                         onClicked: TvCast.start(modelData.address)
                     }
                 }
-                // one place for both, so the field below does not jump
+                StyledText {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    visible: !TvCast.searching && TvCast.televisions.length === 0
+                    text: qsTr("No TV found. Is it plugged in and on the same Wi-Fi as this phone?")
+                    wrapMode: Text.Wrap
+                    color: root.secondaryText
+                }
+                // one place for both, so nothing below jumps
                 Item {
                     width: parent.width
                     height: again.height
@@ -148,32 +158,6 @@ Item {
                         labelColor: "white"
                         visible: !TvCast.searching
                         onClicked: TvCast.search()
-                    }
-                }
-
-                // a television asleep does not answer the search; its address does
-                Row {
-                    width: parent.width
-                    spacing: 8
-
-                    OutlinedTextField {
-                        id: address
-                        objectName: "tvAddress"
-                        width: parent.width - go.width - 8
-                        placeholder: qsTr("TV's IP address")
-                        text: Settings.value("tvLastAddress", "")
-                        onAccepted: go.clicked()
-                    }
-                    TextButton {
-                        id: go
-                        anchors.verticalCenter: address.verticalCenter
-                        scheme: root.scheme
-                        text: qsTr("Connect")
-                        enabled: address.text.trim().length > 0
-                        onClicked: {
-                            Settings.setValue("tvLastAddress", address.text.trim())
-                            TvCast.start(address.text.trim())
-                        }
                     }
                 }
             }
