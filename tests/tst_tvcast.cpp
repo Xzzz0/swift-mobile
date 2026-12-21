@@ -163,6 +163,48 @@ private slots:
         QCOMPARE(cast.state(), TvCast::Opening);
         QTRY_VERIFY(television.requests.contains("POST /api/v2/applications/org.tizen.browser HTTP/1.1"));
         cast.stop();
+
+        // the next time, its browser is opened at once
+        television.received.clear();
+        television.requests.clear();
+        cast.start(QStringLiteral("127.0.0.1"));
+        QTRY_VERIFY_WITH_TIMEOUT(television.requests.contains("POST /api/v2/applications/org.tizen.browser HTTP/1.1"), 3'000);
+        QCOMPARE(television.received.size(), 1);
+        cast.stop();
+        m_settings->remove(QStringLiteral("tvPlainBrowser/127.0.0.1"));
+    }
+    void theBrowsersLastTabOfAnEarlierTimeLeadsIn()
+    {
+        FakeTelevision television;
+        TvCast cast(nullptr);
+        bool enabled = false;
+        QList<float> pending;
+        useFakeSound(cast, &pending, &enabled);
+        cast.setTelevisionPorts(television.api.serverPort(), television.remote.serverPort(), false);
+        cast.start(QStringLiteral("127.0.0.1"));
+        QTRY_COMPARE(cast.state(), TvCast::Opening);
+        QTRY_VERIFY(!television.received.isEmpty());
+
+        // a guess is no page: once the browser is up, swift still goes to its address bar
+        QNetworkAccessManager network;
+        const QString root = QStringLiteral("http://127.0.0.1:%1/").arg(cast.pagePort());
+        QNetworkReply *guess = network.get(QNetworkRequest(QUrl(root)));
+        QTRY_VERIFY(guess->isFinished());
+        QCOMPARE(guess->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 404);
+        television.received.clear();
+        television.socket->sendTextMessage(QStringLiteral(R"({"event":"ms.remote.touchEnable"})"));
+        QTRY_COMPARE_WITH_TIMEOUT(television.received.size(), 4, 5'000);
+        QVERIFY(television.received.at(0).contains("KEY_UP"));
+
+        // the television brings back swift's page from the last time, under that time's path
+        QNetworkReply *page = network.get(QNetworkRequest(QUrl(root + "49jclwos/")));
+        QTRY_VERIFY(page->isFinished());
+        QCOMPARE(page->error(), QNetworkReply::NoError);
+        QVERIFY(page->readAll().contains("swiftTv"));
+        QWebSocket socket;
+        socket.open(QUrl(QStringLiteral("ws://127.0.0.1:%1/49jclwos/ws").arg(cast.pagePort())));
+        QTRY_COMPARE(cast.listeners(), 1);
+        cast.stop();
     }
 
     void theAddressIsTypedWhenTheBrowsersKeyboardComesUp()

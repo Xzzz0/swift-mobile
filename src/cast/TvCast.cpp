@@ -12,6 +12,7 @@
 #include <QNetworkInterface>
 #include <QNetworkReply>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSslCertificate>
 #include <QSslConfiguration>
 #include <QSslError>
@@ -571,6 +572,13 @@ void TvCast::openPage(int attempt)
             enter(Opening);
             m_openTimer.start();
         }
+        // a television that ignored all the ways before gets its browser at once
+        Settings *settings = Settings::instance();
+        if (settings && settings->value(QStringLiteral("tvPlainBrowser/") + m_address).toBool()) {
+            qCInfo(lcCast) << "this television ignores the ways: its browser is opened at once";
+            launchBrowserPlainly();
+            return;
+        }
     }
     if (attempt + 1 == int(std::size(kWays))) {
         // the last way: the device api opens the browser at no page, and
@@ -621,6 +629,9 @@ void TvCast::launchBrowserPlainly(int attempt)
     // the remote channel's ways were ignored: the device api opens an app,
     // though at no page, so the person only has to type the address there
     static constexpr const char *kBrowsers[] = {"org.tizen.browser", "3201907018807"};
+    if (Settings *settings = Settings::instance(); settings && attempt == 0) {
+        settings->setValue(QStringLiteral("tvPlainBrowser/") + m_address, true);
+    }
     const QString app = QString::fromLatin1(kBrowsers[attempt]);
     QNetworkRequest request(QUrl(QStringLiteral("http://%1:%2/api/v2/applications/%3").arg(m_address).arg(m_apiPort).arg(app)));
     // a television may open it and still not answer in time
@@ -696,12 +707,25 @@ void TvCast::serve(QTcpSocket *socket)
         }
         const QList<QByteArray> request = head.left(head.indexOf("\r\n")).split(' ');
         qCInfo(lcCast) << "asked by" << socket->peerAddress().toString() << request.value(0) << request.value(1).left(40);
-        m_pageAsked = true;
         // anything else on the wi-fi is shown nothing: only the address the
         // television was given leads in
         const QByteArray prefix = '/' + m_secret.toLatin1() + '/';
         const QByteArray full = request.value(1).split('?').value(0);
-        const QByteArray path = !m_secret.isEmpty() && full.startsWith(prefix) ? '/' + full.mid(prefix.size()) : QByteArray();
+        QByteArray path = !m_secret.isEmpty() && full.startsWith(prefix) ? '/' + full.mid(prefix.size()) : QByteArray();
+        // a television's browser brings back its last tab, swift's page of an
+        // earlier time under that time's path: from the television itself, it leads in too
+        static const QRegularExpression kEarlier(QStringLiteral("^/[0-9a-z]{8}(/.*)$"));
+        if (path.isEmpty() && !m_secret.isEmpty()
+            && QHostAddress(m_address).isEqual(socket->peerAddress(), QHostAddress::ConvertV4MappedToIPv4)) {
+            const QRegularExpressionMatch earlier = kEarlier.match(QString::fromLatin1(full));
+            if (earlier.hasMatch()) {
+                path = earlier.captured(1).toLatin1();
+            }
+        }
+        // a guess from elsewhere is no page: swift keeps on bringing the real one
+        if (!path.isEmpty()) {
+            m_pageAsked = true;
+        }
         if (head.toLower().contains("upgrade: websocket") && path == "/ws") {
             // the websocket server reads the handshake itself
             socket->disconnect(this);
