@@ -1,9 +1,13 @@
 package dev.quentino.swift;
 
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -40,7 +44,7 @@ final class SpotifyApp {
                     .setRedirectUri(redirectUri)
                     .showAuthView(true)
                     .build();
-            SpotifyAppRemote.connect(context, params, new Connector.ConnectionListener() {
+            SpotifyAppRemote.connect(lettingItAsk(context), params, new Connector.ConnectionListener() {
                 @Override
                 public void onConnected(SpotifyAppRemote connected) {
                     remote = connected;
@@ -59,6 +63,25 @@ final class SpotifyApp {
                 }
             });
         });
+    }
+
+    /// the spotify app asks for the person's yes in a window of its own. since
+    /// android 14 it gets to open one from the background only if the app that
+    /// binds it says so, which the sdk (0.8.0, from 2023) does not: android
+    /// blocked the window, and all that came back was UserNotAuthorizedException
+    private static Context lettingItAsk(Context context) {
+        return new ContextWrapper(context.getApplicationContext()) {
+            @Override
+            public Context getApplicationContext() {
+                return this; // the one the sdk binds with
+            }
+
+            @Override
+            public boolean bindService(Intent service, ServiceConnection connection, int flags) {
+                return super.bindService(service, connection,
+                        Build.VERSION.SDK_INT >= 34 ? flags | Context.BIND_ALLOW_ACTIVITY_STARTS : flags);
+            }
+        };
     }
 
     static void disconnect() {
