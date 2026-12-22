@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(Swift
-    VERSION 1.1.1
+    VERSION 1.1.2
     DESCRIPTION "A native Spotify client"
     LANGUAGES C CXX)
 # "-beta.1" on the beta branch: a test version, offered only to whoever
 # switched on test versions (Settings → About → Updates)
-set(SWIFT_VERSION_SUFFIX "")
+set(SWIFT_VERSION_SUFFIX "-beta.1")
 set(SWIFT_FULL_VERSION "${PROJECT_VERSION}${SWIFT_VERSION_SUFFIX}")
 
 set(CMAKE_CXX_STANDARD 20)

@@ -87,12 +87,13 @@ void SpotifyAppCore::setEnabled(bool enabled)
 
 // --- what the app says ----------------------------------------------------------------
 
-void SpotifyAppCore::connectionChanged(bool connected, const QString &problem)
+void SpotifyAppCore::connectionChanged(bool connected, const QString &problem, bool refused)
 {
-    QMetaObject::invokeMethod(this, [this, connected, problem] {
+    QMetaObject::invokeMethod(this, [this, connected, problem, refused] {
         qCInfo(lcSpotifyApp) << (connected ? "connected to the spotify app" : "no spotify app:") << problem;
         m_connected = connected;
         m_connecting = false;
+        m_refused = refused;
         m_problem = connected ? QString() : problem;
         if (!connected) {
             m_hasState = false;
@@ -227,7 +228,8 @@ QCoro::Task<> SpotifyAppCore::ensureConnected(quint64 resets)
     }
     if (!m_connecting) {
         m_connecting = true;
-        qCInfo(lcSpotifyApp) << "connecting to the spotify app";
+        // enough of the id to tell which app on spotify's dashboard it is
+        qCInfo(lcSpotifyApp) << "connecting to the spotify app, client id" << clientId.left(8);
         m_remote->connect(clientId, redirectUri());
     }
     QElapsedTimer waited;
@@ -237,7 +239,7 @@ QCoro::Task<> SpotifyAppCore::ensureConnected(quint64 resets)
             throw Cancelled();
         }
         if (!m_connecting) {
-            throw SpotifyError(SpotifyError::Kind::Core,
+            throw SpotifyError(m_refused ? SpotifyError::Kind::Forbidden : SpotifyError::Kind::Core,
                                tr("The Spotify app said no (%1). In your app on developer.spotify.com, tick Android and "
                                   "add Swift's package name and fingerprint, from Settings, Debugging. If the Spotify "
                                   "app uses another account, add that one under User Management.")

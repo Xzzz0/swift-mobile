@@ -1,19 +1,21 @@
 package dev.quentino.swift;
 
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
-import android.content.ContextWrapper;
 import android.content.Intent;
-import android.content.ServiceConnection;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 
 import com.spotify.android.appremote.api.ConnectionParams;
 import com.spotify.android.appremote.api.Connector;
 import com.spotify.android.appremote.api.SpotifyAppRemote;
+import com.spotify.android.appremote.api.error.NotLoggedInException;
+import com.spotify.android.appremote.api.error.UserNotAuthorizedException;
 import com.spotify.protocol.client.Subscription;
 import com.spotify.protocol.types.Artist;
 import com.spotify.protocol.types.PlayerState;
@@ -26,66 +28,104 @@ import java.security.MessageDigest;
 final class SpotifyApp {
     private SpotifyApp() {}
 
-    static native void connectionChanged(boolean connected, String problem);
+    static native void connectionChanged(boolean connected, String problem, boolean refused);
     static native void stateChanged(String uri, String name, String[] artists, String[] artistUris, String album,
                                     String albumUri, String image, long durationMs, long positionMs, boolean paused);
+
+    private static final String TAG = "swift.spotifyapp";
+    /// tells the answer of the spotify app's page from other activities' answers
+    private static final int PAGE = 1138;
 
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static SpotifyAppRemote remote;
     private static Subscription<PlayerState> states;
+    /// connects again once the page said yes; null while it is not open
+    private static Runnable afterYes;
 
     static boolean installed(Context context) {
         return SpotifyAppRemote.isSpotifyInstalled(context);
     }
 
     static void connect(Context context, String clientId, String redirectUri) {
-        main.post(() -> {
-            ConnectionParams params = new ConnectionParams.Builder(clientId)
-                    .setRedirectUri(redirectUri)
-                    .showAuthView(true)
-                    .build();
-            SpotifyAppRemote.connect(lettingItAsk(context), params, new Connector.ConnectionListener() {
-                @Override
-                public void onConnected(SpotifyAppRemote connected) {
-                    remote = connected;
-                    // swift's queue decides what follows
-                    remote.getPlayerApi().setRepeat(0);
-                    states = remote.getPlayerApi().subscribeToPlayerState();
-                    states.setEventCallback(SpotifyApp::report);
-                    states.setErrorCallback(error -> connectionChanged(false, describe(error)));
-                    connectionChanged(true, "");
-                }
+        main.post(() -> connect(context, clientId, redirectUri, true));
+    }
 
-                @Override
-                public void onFailure(Throwable error) {
-                    remote = null;
-                    connectionChanged(false, describe(error));
+    private static void connect(Context context, String clientId, String redirectUri, boolean mayAsk) {
+        ConnectionParams params = new ConnectionParams.Builder(clientId)
+                .setRedirectUri(redirectUri)
+                .showAuthView(false) // ask() does it, and learns why not
+                .build();
+        SpotifyAppRemote.connect(context, params, new Connector.ConnectionListener() {
+            @Override
+            public void onConnected(SpotifyAppRemote connected) {
+                remote = connected;
+                // swift's queue decides what follows
+                remote.getPlayerApi().setRepeat(0);
+                states = remote.getPlayerApi().subscribeToPlayerState();
+                states.setEventCallback(SpotifyApp::report);
+                states.setErrorCallback(error -> connectionChanged(false, describe(error), false));
+                connectionChanged(true, "", false);
+            }
+
+            @Override
+            public void onFailure(Throwable error) {
+                remote = null;
+                boolean refused = error instanceof UserNotAuthorizedException || error instanceof NotLoggedInException;
+                if (!refused || !mayAsk || !ask(context, clientId, redirectUri)) {
+                    connectionChanged(false, describe(error), refused);
                 }
-            });
+            }
         });
     }
 
-    /// the spotify app asks for the person's yes in a window of its own. since
-    /// android 14 it gets to open one from the background only if the app that
-    /// binds it says so, which the sdk (0.8.0, from 2023) does not: android
-    /// blocked the window, and all that came back was UserNotAuthorizedException
-    private static Context lettingItAsk(Context context) {
-        return new ContextWrapper(context.getApplicationContext()) {
-            @Override
-            public Context getApplicationContext() {
-                return this; // the one the sdk binds with
-            }
+    /// opens the spotify app's page that asks the person whether swift may
+    /// steer it, the way spotify's auth library does. the sdk can have the app
+    /// open one by itself (showAuthView), but that never came up on a phone
+    /// with android 16, and all it says then is "not authorized". false where
+    /// nobody can be asked
+    private static boolean ask(Context context, String clientId, String redirectUri) {
+        // behind other apps android opens no page, and never says so
+        if (!(context instanceof Activity) || !((Activity) context).hasWindowFocus()) {
+            return false;
+        }
+        Intent page = new Intent("com.spotify.sso.action.START_AUTH_FLOW")
+                .setPackage("com.spotify.music")
+                .putExtra("VERSION", 1)
+                .putExtra("CLIENT_ID", clientId)
+                .putExtra("REDIRECT_URI", redirectUri)
+                .putExtra("RESPONSE_TYPE", "code")
+                .putExtra("SCOPES", new String[] {"app-remote-control"});
+        try {
+            ((Activity) context).startActivityForResult(page, PAGE);
+        } catch (ActivityNotFoundException none) {
+            return false;
+        }
+        Log.i(TAG, "asking on the spotify app's page");
+        afterYes = () -> connect(context, clientId, redirectUri, false);
+        return true;
+    }
 
-            @Override
-            public boolean bindService(Intent service, ServiceConnection connection, int flags) {
-                return super.bindService(service, connection,
-                        Build.VERSION.SDK_INT >= 34 ? flags | Context.BIND_ALLOW_ACTIVITY_STARTS : flags);
-            }
-        };
+    /// what the page came back with, from SwiftActivity
+    static void answered(int request, int result, Intent answer) {
+        if (request != PAGE || afterYes == null) {
+            return;
+        }
+        Runnable connect = afterYes;
+        afterYes = null;
+        if (result == Activity.RESULT_OK) {
+            // the code that came along is for a server to redeem: the yes is
+            // kept by spotify
+            Log.i(TAG, "the page said yes");
+            connect.run();
+            return;
+        }
+        String reason = answer != null ? answer.getStringExtra("ERROR") : null;
+        connectionChanged(false, reason != null ? reason : "its page was closed without a yes", true);
     }
 
     static void disconnect() {
         main.post(() -> {
+            afterYes = null;
             if (states != null) {
                 states.cancel();
                 states = null;
@@ -100,7 +140,7 @@ final class SpotifyApp {
     static void play(String uri) {
         main.post(() -> {
             if (remote != null) {
-                remote.getPlayerApi().play(uri).setErrorCallback(error -> connectionChanged(remote != null && remote.isConnected(), describe(error)));
+                remote.getPlayerApi().play(uri).setErrorCallback(error -> connectionChanged(remote != null && remote.isConnected(), describe(error), false));
             }
         });
     }

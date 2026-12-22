@@ -1,8 +1,16 @@
 #include "FakeCore.h"
+#include "app/ErrorCenter.h"
+#include "app/Settings.h"
 #include "core/SpotifyAppCore.h"
+#include "playback/PlaybackController.h"
+#include "spotify/CredentialStore.h"
+#include "spotify/OAuthFlow.h"
+#include "spotify/SpotifySession.h"
 
 #include <QCoroTask>
+#include <QNetworkAccessManager>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 
@@ -18,6 +26,10 @@ public:
     SpotifyAppCore *core = nullptr;
     QStringList said;
     bool answers = true;
+    /// why it does not let swift in; empty while it does
+    QString refusal;
+    /// how many times the connection breaks before it holds
+    int breaks = 0;
 
     void tell(const QString &uri, qint64 positionMs, bool paused, qint64 durationMs = 200'000)
     {
@@ -36,7 +48,14 @@ public:
     void connect(const QString &clientId, const QString &) override
     {
         said << QStringLiteral("connect ") + clientId;
-        QTimer::singleShot(0, [this] { core->connectionChanged(true, {}); });
+        QTimer::singleShot(0, [this] {
+            if (breaks > 0) {
+                --breaks;
+                core->connectionChanged(false, QStringLiteral("SpotifyConnectionTerminatedException"), false);
+                return;
+            }
+            core->connectionChanged(refusal.isEmpty(), refusal, !refusal.isEmpty());
+        });
     }
     void disconnect() override { said << QStringLiteral("disconnect"); }
     void play(const QString &uri) override
@@ -53,6 +72,42 @@ public:
     bool installed() const override { return true; }
     QString packageName() const override { return QStringLiteral("dev.quentino.swift"); }
     QString fingerprint() const override { return QStringLiteral("AB:CD"); }
+};
+
+/// the player on top of the core, signed in
+struct Player {
+    QTemporaryDir directory;
+    Settings settings {directory.filePath(QStringLiteral("swift.conf"))};
+    ErrorCenter errors {nullptr};
+    MemoryCredentialStore credentials;
+    QNetworkAccessManager network;
+    SpotifySession session;
+    PlaybackController controller;
+
+    Player(SpotifyAppCore *core, FakeCore *fallback)
+        : session(core, &credentials, &network, &errors)
+        , controller(core, &session, &settings, &errors)
+    {
+        credentials.items.insert(CredentialStore::Account::Playback,
+                                 {QString::fromLatin1(OAuthFlow::kPlaybackClientId), QStringLiteral("refresh"),
+                                  OAuthFlow::kPlaybackAuthorizationVersion, QStringLiteral("login"), {}, {}});
+        session.restoreSavedSessions();
+        signIn(fallback);
+        QTRY_VERIFY(session.isConnected());
+    }
+    void signIn(FakeCore *fallback)
+    {
+        std::shared_ptr<PendingCall> call;
+        // taken once: qtry asks again after it holds
+        QTRY_VERIFY((call = call ? call : fallback->take(QStringLiteral("connectStored"))));
+        call->succeed(QStringLiteral("login"));
+    }
+    void tap(const QString &uri)
+    {
+        Song song;
+        song.uri = uri;
+        controller.play(song, {song});
+    }
 };
 
 } // namespace
@@ -173,6 +228,31 @@ private slots:
         QVERIFY(failed);
         // asked once more on the way
         QCOMPARE(m_app->said.count(QStringLiteral("play spotify:track:a")), 2);
+    }
+
+    void aNoIsNotAskedAboutAgain()
+    {
+        // the player tries a failed song a second time by itself, which would
+        // put spotify's question on the screen again right after the answer
+        m_core->setEnabled(true);
+        m_app->refusal = QStringLiteral("INVALID_APP_ID");
+        Player player(m_core.get(), m_fallback);
+        player.tap(QStringLiteral("spotify:track:a"));
+        QTRY_VERIFY(player.errors.message().contains(QStringLiteral("INVALID_APP_ID")));
+        QCOMPARE(m_app->said, QStringList {"connect client"});
+        QVERIFY(!player.controller.isLoading());
+    }
+
+    void aBrokenConnectionIsTriedAgain()
+    {
+        m_core->setEnabled(true);
+        m_app->breaks = 1;
+        Player player(m_core.get(), m_fallback);
+        player.tap(QStringLiteral("spotify:track:a"));
+        // the player reconnects librespot too before it tries again
+        player.signIn(m_fallback);
+        QTRY_VERIFY(player.controller.isPlaying());
+        QCOMPARE(m_app->said, (QStringList {"connect client", "connect client", "play spotify:track:a"}));
     }
 };
 

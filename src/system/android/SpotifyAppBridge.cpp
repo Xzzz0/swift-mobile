@@ -29,10 +29,10 @@ QStringList texts(JNIEnv *env, jobjectArray values)
     return list;
 }
 
-void onConnection(JNIEnv *env, jclass, jboolean connected, jstring problem)
+void onConnection(JNIEnv *env, jclass, jboolean connected, jstring problem, jboolean refused)
 {
     if (s_core) {
-        s_core->connectionChanged(connected, text(problem));
+        s_core->connectionChanged(connected, text(problem), refused);
     }
 }
 
@@ -68,7 +68,7 @@ void AndroidSpotifyAppRemote::listenWith(SpotifyAppCore *core)
     s_core = core;
     QJniEnvironment env;
     const JNINativeMethod methods[] {
-        {"connectionChanged", "(ZLjava/lang/String;)V", reinterpret_cast<void *>(onConnection)},
+        {"connectionChanged", "(ZLjava/lang/String;Z)V", reinterpret_cast<void *>(onConnection)},
         {"stateChanged",
          "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;"
          "Ljava/lang/String;Ljava/lang/String;JJZ)V",

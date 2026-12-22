@@ -18,7 +18,8 @@ namespace swift {
 class SpotifyAppRemote {
 public:
     virtual ~SpotifyAppRemote() = default;
-    /// answered by SpotifyAppCore::connectionChanged
+    /// asks the person first where spotify wants their yes; answered by
+    /// SpotifyAppCore::connectionChanged
     virtual void connect(const QString &clientId, const QString &redirectUri) = 0;
     virtual void disconnect() = 0;
     virtual void play(const QString &uri) = 0;
@@ -90,8 +91,9 @@ public:
     QString packageName() const { return m_remote ? m_remote->packageName() : QString(); }
     QString fingerprint() const { return m_remote ? m_remote->fingerprint() : QString(); }
 
-    /// from the remote, on any thread
-    void connectionChanged(bool connected, const QString &problem);
+    /// from the remote, on any thread. `refused` is a no from the person or
+    /// from spotify, which another try would only bring again
+    void connectionChanged(bool connected, const QString &problem, bool refused);
     void stateChanged(const SpotifyAppState &state);
 
     QCoro::Task<QString> connectSession(QString accessToken, QString clientId) override;
@@ -162,6 +164,7 @@ private:
     bool m_enabled = false;
     bool m_connected = false;
     bool m_connecting = false;
+    bool m_refused = false;
     QString m_problem;
 
     /// spotify's songs go to the app now, not to the fallback

@@ -788,7 +788,8 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
                     try {
                         co_await m_core->crossfadeTrack(song.uri, crossfadeDurationMs);
                     } catch (const SpotifyError &error) {
-                        if (error.kind() == SpotifyError::Kind::Superseded) {
+                        if (error.kind() == SpotifyError::Kind::Superseded
+                            || error.kind() == SpotifyError::Kind::Forbidden) {
                             throw;
                         }
                         qCDebug(lcPlayer) << "Crossfade could not start; loading normally:" << error.message();
@@ -798,7 +799,11 @@ QCoro::Task<> PlaybackController::runStartPlayback(Song song, CancelToken token,
                 } else {
                     co_await m_core->playTrack(song.uri);
                 }
-            } catch (const SpotifyError &) {
+            } catch (const SpotifyError &error) {
+                // the spotify app's no: trying again would only ask again
+                if (error.kind() == SpotifyError::Kind::Forbidden) {
+                    throw;
+                }
                 retry = true;
             }
             if (fallbackFromCrossfade && !retry) {
