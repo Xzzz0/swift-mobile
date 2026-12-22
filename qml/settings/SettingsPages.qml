@@ -1253,7 +1253,7 @@ Item {
                 }
                 NoteText {
                     visible: SpotifyApp.available && SpotifyApp.enabled
-                    text: qsTr("Once, in your app on developer.spotify.com: Settings, Edit, tick \"Android\" under the APIs used, add this package name and fingerprint, and save. If the Spotify app is signed in to another account than yours there, add that account under User Management too.")
+                    text: qsTr("Once, in your app on developer.spotify.com: Settings, Edit, tick \"Android\" under the APIs used, add this package name and fingerprint exactly as they are here, capital letters included, and save. If the Spotify app is signed in to another account than yours there, add that account under User Management too.")
                          + "\n" + SpotifyApp.packageName + "\n" + SpotifyApp.fingerprint
                 }
                 Flow {

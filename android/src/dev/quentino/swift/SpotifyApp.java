@@ -120,6 +120,12 @@ final class SpotifyApp {
             return;
         }
         String reason = answer != null ? answer.getStringExtra("ERROR") : null;
+        String detail = answer != null ? answer.getStringExtra("ERROR_DESCRIPTION") : null;
+        if (reason != null && detail != null) {
+            // what spotify's server said. an address in it can carry a login, so
+            // only its host is passed on
+            reason += ": " + detail.replaceAll("(\\w+://[^/?#\\s]+)\\S*", "$1");
+        }
         connectionChanged(false, reason != null ? reason : "its page was closed without a yes", true);
     }
 

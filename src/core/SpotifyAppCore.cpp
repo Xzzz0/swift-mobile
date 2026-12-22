@@ -241,8 +241,9 @@ QCoro::Task<> SpotifyAppCore::ensureConnected(quint64 resets)
         if (!m_connecting) {
             throw SpotifyError(m_refused ? SpotifyError::Kind::Forbidden : SpotifyError::Kind::Core,
                                tr("The Spotify app said no (%1). In your app on developer.spotify.com, tick Android and "
-                                  "add Swift's package name and fingerprint, from Settings, Debugging. If the Spotify "
-                                  "app uses another account, add that one under User Management.")
+                                  "add Swift's package name and fingerprint exactly as Settings, Debugging shows them, "
+                                  "capital letters included. If the Spotify app uses another account, add that one "
+                                  "under User Management.")
                                    .arg(m_problem));
         }
         const qint64 remaining = kConnectTimeoutMs - waited.elapsed();
