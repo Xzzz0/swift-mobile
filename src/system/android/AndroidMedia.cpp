@@ -1,6 +1,7 @@
 #include "system/android/AndroidMedia.h"
 
 #include "artwork/ArtworkCache.h"
+#include "core/SpotifyAppCore.h"
 #include "playback/PlaybackController.h"
 #include "spotify/SpotifySession.h"
 #include "swift_core.h"
@@ -49,9 +50,11 @@ void AndroidMedia::prepareProcess()
     swift_core_init_android(QJniEnvironment::javaVM(), context.object());
 }
 
-AndroidMedia::AndroidMedia(PlaybackController *player, SpotifySession *session, ArtworkCache *artwork, QObject *parent)
+AndroidMedia::AndroidMedia(PlaybackController *player, SpotifyAppCore *spotifyApp, SpotifySession *session,
+                           ArtworkCache *artwork, QObject *parent)
     : QObject(parent)
     , m_player(player)
+    , m_spotifyApp(spotifyApp)
     , m_artwork(artwork)
 {
     s_media = this;
@@ -153,11 +156,12 @@ void AndroidMedia::update()
     m_publishedPlaying = m_player->isPlaying();
     m_publishedAt.start();
     QJniObject::callStaticMethod<void>(
-        kService, "update", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZZZ)V",
+        kService, "update", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZZZZ)V",
         QJniObject::fromString(song.name).object<jstring>(), QJniObject::fromString(song.artists).object<jstring>(),
         QJniObject::fromString(song.albumName).object<jstring>(),
         jlong(std::max<qint64>(m_player->durationMs(), song.durationMs)), jlong(m_publishedPositionMs),
-        jboolean(m_publishedPlaying), jboolean(m_player->isLoading()), jboolean(m_player->canSkipForward()));
+        jboolean(m_publishedPlaying), jboolean(m_player->isLoading()), jboolean(m_player->canSkipForward()),
+        jboolean(m_spotifyApp->playsInApp(song.uri)));
 }
 
 void AndroidMedia::loadArtwork(const QUrl &url)

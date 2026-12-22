@@ -91,6 +91,11 @@ public:
     QString packageName() const { return m_remote ? m_remote->packageName() : QString(); }
     QString fingerprint() const { return m_remote ? m_remote->fingerprint() : QString(); }
 
+    /// whether the app plays this song. the phone's sound is the app's then:
+    /// android gives it to one app at a time, and swift asking for it as well
+    /// pauses the spotify app
+    bool playsInApp(const QString &uri) const;
+
     /// from the remote, on any thread. `refused` is a no from the person or
     /// from spotify, which another try would only bring again
     void connectionChanged(bool connected, const QString &problem, bool refused);
@@ -152,6 +157,7 @@ private:
     bool appInCharge() const { return m_enabled && m_appActive; }
     QCoro::Task<> ensureConnected(quint64 resets);
     void applyState(const SpotifyAppState &state);
+    void songEnded();
     /// leaves the app paused, as nobody pressed pause there
     void quietApp();
     void throwIfStale(quint64 resets, quint64 request) const;
@@ -172,10 +178,13 @@ private:
     SpotifyAppState m_state;
     QElapsedTimer m_stateAge;
     bool m_hasState = false;
-    /// the song swift asked for, as the app calls it, and whether it started
+    /// the song swift asked for, what the app calls it, and whether it started
+    QString m_askedUri;
     QString m_expectedUri;
     bool m_expectedStarted = false;
     bool m_endOfTrack = false;
+    /// since swift's last song ended; invalid once the next is asked for
+    QElapsedTimer m_endedAt;
     /// something was picked in the spotify app, which goes on by itself
     bool m_remoteInCharge = false;
     int m_playsInFlight = 0;

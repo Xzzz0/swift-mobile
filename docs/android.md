@@ -36,11 +36,14 @@ refuses it unless it is signed with the same `swift.keystore`.
   shows it on a desktop
 - `PlaybackService.java` is the media session, the notification, audio focus
   and what keeps playing in the background; `AndroidMedia` is its c++ side
+- `SpotifyAppCore` and `SpotifyApp.java` play spotify's songs through the
+  spotify app, for an account spotify gives librespot no keys (`error audio key
+  0 1` in the log); a switch in the debugging settings. the audio focus is that
+  app's then: swift asking for it too would pause the song
 - logins are files in the app's private directory, which backups leave out
 - shaders of our own pairs are baked for opengl es 3.0, fragment shaders alone
   for 2.0 as well: they meet qt's vertex shader, and stages of two versions do
   not link
-- no soloist, discord or tray. an account spotify gives librespot no keys
-  (`error audio key 0 1` in the log) plays only its own files
+- no soloist, discord or tray
 
 log: `adb logcat | grep -E "swift|default|qml"`

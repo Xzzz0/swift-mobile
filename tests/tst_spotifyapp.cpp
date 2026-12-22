@@ -102,11 +102,13 @@ struct Player {
         QTRY_VERIFY((call = call ? call : fallback->take(QStringLiteral("connectStored"))));
         call->succeed(QStringLiteral("login"));
     }
-    void tap(const QString &uri)
+    void tap(const QStringList &uris)
     {
-        Song song;
-        song.uri = uri;
-        controller.play(song, {song});
+        QList<Song> queue;
+        for (const QString &uri : uris) {
+            queue.emplaceBack().uri = uri;
+        }
+        controller.play(queue.first(), queue);
     }
 };
 
@@ -146,6 +148,15 @@ private slots:
         QVERIFY(m_app->said.isEmpty());
     }
 
+    void theAppPlaysSpotifysSongsOnly()
+    {
+        const QString song = QStringLiteral("spotify:track:a");
+        QVERIFY(!m_core->playsInApp(song));
+        m_core->setEnabled(true);
+        QVERIFY(m_core->playsInApp(song));
+        QVERIFY(!m_core->playsInApp(QStringLiteral("file:///music/song.flac")));
+    }
+
     void aSongPlaysThroughTheApp()
     {
         m_core->setEnabled(true);
@@ -182,6 +193,89 @@ private slots:
         // swift's next song
         QCoro::waitFor(m_core->playTrack(QStringLiteral("spotify:track:b")));
         QCOMPARE(m_app->said.last(), QStringLiteral("play spotify:track:b"));
+    }
+
+    void aSongTheAppRewindsAtItsEndIsOver()
+    {
+        // where nothing follows, the app goes back to the song's start and
+        // pauses. its autoplay, if switched on, comes a moment later
+        const QString first = QStringLiteral("spotify:track:a");
+        const QString second = QStringLiteral("spotify:track:b");
+        m_core->setEnabled(true);
+        Player player(m_core.get(), m_fallback);
+        player.tap({first, second});
+        QTRY_VERIFY(player.controller.isPlaying());
+        QSignalSpy picked(m_core.get(), &PlaybackCore::remoteTrackStarted);
+        m_app->answers = false;
+        m_app->tell(first, 199'000, false);
+        m_app->tell(first, 0, true);
+        QTRY_COMPARE(m_app->said.last(), QStringLiteral("play ") + second);
+        // the autoplay gets in just before the song asked for
+        m_app->tell(QStringLiteral("spotify:track:autoplay"), 0, false);
+        QTRY_VERIFY(player.controller.isPlaying());
+        m_app->tell(second, 1'000, false);
+        QTRY_VERIFY(m_core->playbackPositionMs() >= 1'000);
+        QCOMPARE(player.controller.currentSong().uri, second);
+        QVERIFY(player.controller.canSkipBackward());
+        QVERIFY(picked.isEmpty());
+    }
+
+    void afterTheLastSongTheAutoplayIsPausedAndAPickIsNot()
+    {
+        m_core->setEnabled(true);
+        Player player(m_core.get(), m_fallback);
+        player.tap({QStringLiteral("spotify:track:a")});
+        QTRY_VERIFY(player.controller.isPlaying());
+        QSignalSpy picked(m_core.get(), &PlaybackCore::remoteTrackStarted);
+        m_app->tell(QStringLiteral("spotify:track:a"), 199'000, false);
+        m_app->tell(QStringLiteral("spotify:track:a"), 0, true);
+        QTRY_VERIFY(!player.controller.isPlaying());
+        m_app->said.clear();
+        m_app->tell(QStringLiteral("spotify:track:autoplay"), 0, false);
+        QTRY_COMPARE(m_app->said, QStringList {"pause"});
+        m_app->tell(QStringLiteral("spotify:track:autoplay"), 0, true);
+        QTest::qWait(5'100);
+        QVERIFY(picked.isEmpty());
+        QVERIFY(!player.controller.isPlaying());
+
+        m_app->tell(QStringLiteral("spotify:track:picked"), 0, false);
+        QTRY_COMPARE(picked.size(), 1);
+        QCOMPARE(m_app->said, QStringList {"pause"});
+        QVERIFY(player.controller.isPlaying());
+    }
+
+    void anAppThatHungUpIsAskedAgainAndGoesOnFromThere_data()
+    {
+        QTest::addColumn<bool>("paused");
+        // half a minute without music, and the app lets go of swift
+        QTest::newRow("while paused") << true;
+        QTest::newRow("closed in the middle of a song") << false;
+    }
+    void anAppThatHungUpIsAskedAgainAndGoesOnFromThere()
+    {
+        QFETCH(bool, paused);
+        const QString song = QStringLiteral("spotify:track:a");
+        m_core->setEnabled(true);
+        Player player(m_core.get(), m_fallback);
+        player.tap({song});
+        QTRY_VERIFY(player.controller.isPlaying());
+        m_app->tell(song, 60'000, false);
+        QTRY_VERIFY(player.controller.positionMs() >= 60'000);
+        if (paused) {
+            player.controller.pause();
+            m_app->tell(song, 60'500, true);
+        }
+        m_core->connectionChanged(false, QStringLiteral("SpotifyConnectionTerminatedException"), false);
+        QTRY_VERIFY(!m_core->isConnected());
+        QTRY_VERIFY(!player.controller.isPlaying());
+        QVERIFY(player.controller.positionMs() >= 60'000);
+
+        m_app->said.clear();
+        player.controller.resume();
+        QTRY_VERIFY(player.controller.isPlaying());
+        QCOMPARE(m_app->said.first(2), (QStringList {"connect client", "play " + song}));
+        QVERIFY2(m_app->said.last().startsWith(QLatin1StringView("seek 60")), qPrintable(m_app->said.last()));
+        QVERIFY2(player.errors.message().isEmpty(), qPrintable(player.errors.message()));
     }
 
     void aSongPickedInTheAppIsFollowed()
@@ -237,7 +331,7 @@ private slots:
         m_core->setEnabled(true);
         m_app->refusal = QStringLiteral("INVALID_APP_ID");
         Player player(m_core.get(), m_fallback);
-        player.tap(QStringLiteral("spotify:track:a"));
+        player.tap({QStringLiteral("spotify:track:a")});
         QTRY_VERIFY(player.errors.message().contains(QStringLiteral("INVALID_APP_ID")));
         QCOMPARE(m_app->said, QStringList {"connect client"});
         QVERIFY(!player.controller.isLoading());
@@ -248,7 +342,7 @@ private slots:
         m_core->setEnabled(true);
         m_app->breaks = 1;
         Player player(m_core.get(), m_fallback);
-        player.tap(QStringLiteral("spotify:track:a"));
+        player.tap({QStringLiteral("spotify:track:a")});
         // the player reconnects librespot too before it tries again
         player.signIn(m_fallback);
         QTRY_VERIFY(player.controller.isPlaying());

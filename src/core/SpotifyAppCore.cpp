@@ -25,6 +25,8 @@ constexpr int kLoadTimeoutMs = 20'000;
 constexpr int kConnectTimeoutMs = 60'000;
 /// a song that gives way this close to its end has ended
 constexpr qint64 kEndSlackMs = 4'000;
+/// what the app starts by itself this soon after a song's end is its autoplay
+constexpr qint64 kAutoplayMs = 5'000;
 
 } // namespace
 
@@ -85,6 +87,11 @@ void SpotifyAppCore::setEnabled(bool enabled)
     emit changed();
 }
 
+bool SpotifyAppCore::playsInApp(const QString &uri) const
+{
+    return m_enabled && uri.startsWith(QLatin1StringView("spotify:"));
+}
+
 // --- what the app says ----------------------------------------------------------------
 
 void SpotifyAppCore::connectionChanged(bool connected, const QString &problem, bool refused)
@@ -95,8 +102,12 @@ void SpotifyAppCore::connectionChanged(bool connected, const QString &problem, b
         m_connecting = false;
         m_refused = refused;
         m_problem = connected ? QString() : problem;
-        if (!connected) {
-            m_hasState = false;
+        if (!connected && m_hasState) {
+            // its song waits where it had got to
+            SpotifyAppState still = m_state;
+            still.positionMs = positionNow();
+            still.paused = true;
+            applyState(still);
         }
         emit changed();
         emit heard();
@@ -121,23 +132,27 @@ void SpotifyAppCore::applyState(const SpotifyAppState &state)
     if (!m_appActive || m_playsInFlight > 0) {
         return;
     }
+    if (!m_remoteInCharge && state.uri == m_askedUri) {
+        // something else, such as the autoplay, may have started before it
+        m_expectedUri = m_askedUri;
+    }
     const bool otherSong = !state.uri.isEmpty() && state.uri != m_expectedUri;
-    const bool endedIntoOther = m_expectedStarted && !m_remoteInCharge && otherSong && before.uri == m_expectedUri
-        && before.durationMs > 0 && reached >= before.durationMs - kEndSlackMs;
-    if (endedIntoOther) {
+    if (m_expectedStarted && !m_remoteInCharge) {
+        const bool atEnd = before.uri == m_expectedUri && before.durationMs > 0
+            && reached >= before.durationMs - kEndSlackMs;
+        // on to another song, or paused: back at the start, or still at the end
+        if ((atEnd && (otherSong || (state.paused && state.positionMs < 1'000)))
+            || (!otherSong && state.paused && state.durationMs > 0 && state.positionMs >= state.durationMs - 1'500)) {
+            songEnded();
+            return;
+        }
+    }
+    if (otherSong && !state.paused && m_endedAt.isValid() && m_endedAt.elapsed() < kAutoplayMs) {
         // swift's queue says what follows, not the app's autoplay
-        qCInfo(lcSpotifyApp) << "end of" << m_expectedUri;
-        m_endOfTrack = true;
         quietApp();
         return;
     }
-    if (m_expectedStarted && !m_remoteInCharge && !otherSong && state.paused && state.durationMs > 0
-        && state.positionMs >= state.durationMs - 1'500) {
-        qCInfo(lcSpotifyApp) << "end of" << m_expectedUri << "with nothing after it";
-        m_endOfTrack = true;
-        return;
-    }
-    if (otherSong && !state.paused && !(m_endOfTrack || (!m_expectedStarted && m_quieted))) {
+    if (otherSong && !state.paused) {
         // picked in the spotify app: it goes on by its own queue
         qCInfo(lcSpotifyApp) << "playing" << state.uri << "as picked in the spotify app";
         m_remoteInCharge = true;
@@ -159,6 +174,14 @@ void SpotifyAppCore::applyState(const SpotifyAppState &state)
         m_reportedPlaying = playing;
         emit remotePlayingChanged(playing);
     }
+}
+
+void SpotifyAppCore::songEnded()
+{
+    qCInfo(lcSpotifyApp) << "end of" << m_expectedUri;
+    m_endOfTrack = true;
+    m_endedAt.start();
+    quietApp();
 }
 
 Song SpotifyAppCore::songFromState() const
@@ -259,7 +282,7 @@ QCoro::Task<> SpotifyAppCore::ensureConnected(quint64 resets)
 
 QCoro::Task<> SpotifyAppCore::playTrack(QString spotifyUri)
 {
-    if (!m_enabled || !spotifyUri.startsWith(QLatin1StringView("spotify:"))) {
+    if (!playsInApp(spotifyUri)) {
         if (m_appActive) {
             quietApp();
             m_appActive = false;
@@ -285,7 +308,9 @@ QCoro::Task<> SpotifyAppCore::playTrack(QString spotifyUri)
     const QString before = m_hasState ? m_state.uri : QString();
     m_remoteInCharge = false;
     m_endOfTrack = false;
+    m_endedAt.invalidate();
     m_expectedStarted = false;
+    m_askedUri = spotifyUri;
     m_expectedUri = spotifyUri;
     m_quieted = false;
     m_remote->play(spotifyUri);
@@ -323,7 +348,7 @@ QCoro::Task<> SpotifyAppCore::playTrack(QString spotifyUri)
 
 void SpotifyAppCore::preloadTrack(const QString &spotifyUri, bool preloadStandby)
 {
-    if (!m_enabled || !spotifyUri.startsWith(QLatin1StringView("spotify:"))) {
+    if (!playsInApp(spotifyUri)) {
         m_fallback->preloadTrack(spotifyUri, preloadStandby);
     }
 }
@@ -331,7 +356,7 @@ void SpotifyAppCore::preloadTrack(const QString &spotifyUri, bool preloadStandby
 QCoro::Task<> SpotifyAppCore::crossfadeTrack(QString spotifyUri, quint32 durationMs)
 {
     if (!appInCharge()) {
-        if (m_enabled && spotifyUri.startsWith(QLatin1StringView("spotify:"))) {
+        if (playsInApp(spotifyUri)) {
             co_await playTrack(spotifyUri);
         } else {
             co_await m_fallback->crossfadeTrack(spotifyUri, durationMs);
@@ -470,9 +495,11 @@ void SpotifyAppCore::reset()
     m_connecting = false;
     m_appActive = false;
     m_hasState = false;
+    m_askedUri.clear();
     m_expectedUri.clear();
     m_expectedStarted = false;
     m_endOfTrack = false;
+    m_endedAt.invalidate();
     m_remoteInCharge = false;
     m_reportedPlaying.reset();
     emit heard();

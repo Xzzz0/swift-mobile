@@ -8,6 +8,7 @@ namespace swift {
 
 class ArtworkCache;
 class PlaybackController;
+class SpotifyAppCore;
 class SpotifySession;
 
 /// the player in android's media session, on the lock screen and headphone
@@ -18,7 +19,8 @@ class AndroidMedia : public QObject {
     Q_OBJECT
 
 public:
-    AndroidMedia(PlaybackController *player, SpotifySession *session, ArtworkCache *artwork, QObject *parent = nullptr);
+    AndroidMedia(PlaybackController *player, SpotifyAppCore *spotifyApp, SpotifySession *session,
+                 ArtworkCache *artwork, QObject *parent = nullptr);
     ~AndroidMedia() override;
 
     /// the paths, and the core's way to the java vm; before the core is made
@@ -38,6 +40,7 @@ private:
     void resumeIfMoved();
 
     PlaybackController *m_player;
+    SpotifyAppCore *m_spotifyApp;
     ArtworkCache *m_artwork;
     QUrl m_artworkUrl;
     qint64 m_publishedPositionMs = 0;

@@ -502,7 +502,7 @@ int main(int argc, char *argv[])
     SleepMonitor sleepMonitor(&player);
 #endif
 #ifdef Q_OS_ANDROID
-    AndroidMedia media(&player, &session, &artwork);
+    AndroidMedia media(&player, &appCore, &session, &artwork);
 #endif
 #ifdef Q_OS_MACOS
     // the media keys, headphone buttons and control centre's now playing

@@ -936,7 +936,9 @@ QCoro::Task<> PlaybackController::runResume(CancelToken token)
         syncMediaSession();
     } catch (const SpotifyError &error) {
         if (!isCancelled(token)) {
-            reportError(QStringLiteral("Resuming playback"), error.message());
+            // the core has let go of the song: it is loaded again, from here on
+            qCInfo(lcPlayer).noquote() << "resuming playback:" << error.message();
+            startPlayback(*m_currentSong, false, false, 0, m_livePositionMs);
         }
     }
     m_playbackRequest.finish(token);

@@ -63,6 +63,8 @@ public class PlaybackService extends Service {
     private static long duration;
     private static Bitmap cover;
     private static boolean hasSong, active, loading, login;
+    /** the song plays in the spotify app, and the sound is that app's */
+    private static boolean inSpotifyApp;
     private static boolean focused, resumeOnGain;
 
     static boolean mediaKey(KeyEvent event) {
@@ -122,7 +124,7 @@ public class PlaybackService extends Service {
     }
 
     static void update(String newTitle, String newArtist, String newAlbum, long newDuration, long position,
-                       boolean playing, boolean nowLoading, boolean canNext) {
+                       boolean playing, boolean nowLoading, boolean canNext, boolean nowInSpotifyApp) {
         main.post(() -> {
             title = newTitle;
             artist = newArtist;
@@ -131,6 +133,7 @@ public class PlaybackService extends Service {
             hasSong = true;
             active = playing || nowLoading;
             loading = nowLoading && !playing;
+            inSpotifyApp = nowInSpotifyApp;
             long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                     | PlaybackState.ACTION_STOP | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_SKIP_TO_PREVIOUS;
             if (canNext) {
@@ -225,13 +228,15 @@ public class PlaybackService extends Service {
     // --- audio focus -------------------------------------------------------
 
     private static void holdFocus() {
-        if (active && !focused) {
+        // only one app has the sound. swift taking it would pause the spotify
+        // app, and losing it to the spotify app would have swift pause the song
+        if (active && !inSpotifyApp && !focused) {
             resumeOnGain = false;
             focused = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
             if (!focused) {
                 command(PAUSE, 0); // a call is going on
             }
-        } else if (!active && !resumeOnGain && focused) {
+        } else if (focused && (inSpotifyApp || (!active && !resumeOnGain))) {
             focused = false;
             audio.abandonAudioFocusRequest(focus);
         }
